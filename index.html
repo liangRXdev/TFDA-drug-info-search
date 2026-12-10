@@ -82,6 +82,18 @@ h1 { font-size:1.75rem; font-weight:700; color:var(--primary-blue); letter-spaci
     border:2px solid var(--border-color); border-radius:12px;
     font-family:inherit; transition:all .3s ease;
 }
+/* 清空鈕：框內有字才出現（:placeholder-shown 連程式寫入的值也涵蓋，免 JS 同步） */
+#searchInput { padding-right:2.75rem; }
+#searchClear {
+    position:absolute; top:50%; right:.5rem; transform:translateY(-50%);
+    width:2rem; height:2rem; display:flex; align-items:center; justify-content:center;
+    border:none; border-radius:50%; background:transparent;
+    color:var(--text-secondary); font-size:1rem; line-height:1;
+    cursor:pointer; font-family:inherit;
+}
+#searchClear:hover, #searchClear:focus-visible { background:var(--light-blue); color:var(--primary-blue); outline:none; }
+#searchInput:placeholder-shown ~ #searchClear,
+#searchInput:disabled ~ #searchClear { display:none; }
 #searchInput:focus {
     outline:none; border-color:var(--primary-blue);
     box-shadow:0 0 0 3px var(--light-blue);
@@ -646,6 +658,7 @@ footer a { color:var(--primary-blue); text-decoration:none; }
                        placeholder="請輸入藥品中文品名或英文品名（例如：Norvasc、脈優）"
                        autocomplete="off" role="combobox" aria-expanded="false"
                        aria-autocomplete="list" aria-controls="suggestBox" disabled>
+                <button type="button" id="searchClear" aria-label="清除搜尋文字" title="清除">✕</button>
                 <div class="suggest-box" id="suggestBox" role="listbox"></div>
             </div>
             <button id="searchBtn" disabled>🔍 搜尋</button>

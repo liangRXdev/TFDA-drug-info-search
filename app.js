@@ -1329,6 +1329,12 @@ searchInput.addEventListener('focus', () => {
 
 // ── Events ────────────────────────────────────────────────────
 searchBtn.addEventListener('click', () => { closeSuggest(); searchDrugs(); });
+// 清空鈕：只清搜尋框、保留目前結果；送 input 事件讓建議清單與待執行分享查詢照常收尾
+document.getElementById('searchClear').addEventListener('click', () => {
+    searchInput.value = '';
+    searchInput.dispatchEvent(new Event('input'));
+    searchInput.focus();
+});
 searchInput.addEventListener('keydown', e => {
     const open = suggestBox.classList.contains('active');
     switch (e.key) {
