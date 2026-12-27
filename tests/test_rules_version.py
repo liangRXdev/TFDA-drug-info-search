@@ -45,6 +45,12 @@ def test_header_is_still_stripped_from_chapter_content():
     assert "更新)" not in ch["2.6.1"]["content"]
 
 
+def test_header_after_chapter_ending_at_page_break_is_stripped():
+    # 2026-12-27：章節在頁尾結束時，次頁頁首殘留在內文最末（115.12.23 版 16 章）
+    ch = parse_chapters(PAGE + "          (115.10.22更新)\n\n2.6.2. 其他藥物\n內容。\n\f")
+    assert ch["2.6.1"]["content"].endswith("限用於下列情形之一。")
+
+
 def test_within_limit_no_warning():
     v = date(2026, 10, 22)
     assert rules_staleness_warning(v, date(2026, 11, 11)) is None

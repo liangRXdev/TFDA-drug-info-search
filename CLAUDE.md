@@ -53,7 +53,10 @@
 - 建置時間戳存 **`data_version.json`**，不在 `drugs_data.json` 的 `_meta` 裡
 - **相對降幅守門**（`MAX_RECORD_DROP_RATIO = 0.10`，2026-11-09）：寫檔前與上一版 `data_version.json` 比較 `totalRecords`／`nhiRecords`，任一降 >10% 即中止（防上游 200 但截斷）。真實大量註銷時用 workflow_dispatch 勾選 `allow_record_drop` 重跑（設 `ALLOW_RECORD_DROP=1`）；排程／push 永不放行，有 pytest 擋。上一版缺檔或壞值時略過，不阻擋
 - **章節編號重複依文件順序挑選**（`dedupe_chapter_matches`，2026-11-09）：真實 PDF 沒有目錄，重複全來自內文片段（PCSK9 申請表、引用句、附件表），「後者覆蓋」選錯 5/7。排除重複編號後取前後各 3 個鄰居，前鄰 < 本號、後鄰 > 本號各 1 分，**缺鄰居不給分**，同分取後者；被排除的片段不當切點。兩個踩過的坑：只比 1 個鄰居且「缺鄰居視為通過」時，**poppler（CI）**抽字的附件 9.32.2 是全文最後一個編號，會與真章節同分而選錯——**本機 Git 附的 pdftotext 是 xpdf 4.00，與 CI 的 poppler 排版不同，重現 CI 須用 poppler**；只比前鄰在真實資料上看不出差異，但測試釘住兩側都要比。建置輸出以 ✓／✗ 標示採用者，PDF 改版後看一眼
-- **給付規定 PDF 是人工更新的**（健保署擋爬蟲 403）。版本日取自每頁頁首「(115.10.22更新)」（`parse_rules_version`，與 `parse_chapters` 剔除頁首共用同一樣式），存 `_meta.nhiRulesVersion`（ISO）——它隨章節內容變，不是建置時間戳，所以不放 `data_version.json`。超過 `NHI_RULES_STALE_DAYS = 45` 天或抽不到版本 → 建置印 `::warning::` 並寫進 job summary，**只警示不中止**；前端在章節全文下方標示版本，過期／版本不明時改成警示樣式。`app.js` 有同名常數，有 pytest 擋。換 PDF：覆蓋 `nhi_payment_rules.pdf`（檔名固定，版本不靠檔名）
+- **給付規定 PDF 由 `update_nhi_rules.py` 自動更新**（issue #36，2026-12-27）：在同一個 job 的 `build_data.py` 之前執行（`GITHUB_TOKEN` 的 push 不觸發其他 workflow，不可拆開）。健保署**說明頁**有 Cloudflare 驗證（403），**固定附件網址**沒有；改版在同一網址換檔。**附件網址失效時回 302 轉首頁、不是 404**，所以 `allow_redirects=False` 不可拿掉。全部檢查通過才以 `os.replace` 換檔，其餘保留前版。同版但條文不同一律保留前版待覆核（官方曾同版換檔）；同版且章節內容相同視為無異動、不換檔。需覆核者由 workflow 最後一步標紅，暫時性網路失敗只警示
+  - **復原**：網址失效 → 自[官方說明頁](https://www.nhi.gov.tw/ch/np-2508-1.html)取得新附件網址，改 `RULES_PDF_URL`；其他被擋情形 → 人工核對後以官方檔覆蓋 `nhi_payment_rules.pdf` 並 push（檔名固定，版本不靠檔名），下次比對為相同檔案即恢復正常。章節真的大量刪減時，另以 `allow_record_drop` 重跑
+- **章節數守門**（`MAX_CHAPTER_DROP_RATIO = 0.02`）：與上一版 `drugs_data.json` 檔頭的 `_meta.chaptersTotal` 比較，故 `_meta` 必須維持在檔頭（有 pytest 擋）。章節歸零一律中止，`ALLOW_RECORD_DROP` 也不放行
+- **給付規定版本日**取自每頁頁首「(115.10.22更新)」（`parse_rules_version`，與 `parse_chapters` 剔除頁首共用同一樣式），存 `_meta.nhiRulesVersion`（ISO）——它隨章節內容變，不是建置時間戳，所以不放 `data_version.json`。超過 `NHI_RULES_STALE_DAYS = 45` 天或抽不到版本 → 建置印 `::warning::` 並寫進 job summary，**只警示不中止**；前端在章節全文下方標示版本，過期／版本不明時改成警示樣式。`app.js` 有同名常數，有 pytest 擋
 
 改匹配或日期邏輯前**先看 `tests/` 釘住的行為**——那些測試就是規格。
 
@@ -72,7 +75,7 @@
 ## 測試與 CI
 
 ```bash
-python -m pytest tests/ -q      # ETL 邏輯（chapters / dates / decode / matching / retry_and_price / us_label / build_us_label）
+python -m pytest tests/ -q      # ETL 邏輯（chapters / dates / decode / matching / retry_and_price / us_label / build_us_label / update_nhi_rules）
 npm test                        # node --test：xss.spec.mjs（XSS 迴歸）＋ us_label.spec.mjs（仿單區塊、SW 驗證）
 ```
 
