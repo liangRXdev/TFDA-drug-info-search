@@ -682,6 +682,7 @@ function buildCard(drug, keyword = '') {
             <details class="chapter-details" open>
                 <summary><strong>${escapeHtml(d.chapter)}</strong> ${escapeHtml(d.title || '')}</summary>
                 ${d.matched ? `<div class="info-content">⚠ 本站未解析到 ${escapeHtml(d.chapter)} 章節全文，以下為上層 ${escapeHtml(d.matched)} 的內容；請以章節 PDF 為準。</div>` : ''}
+                ${isChapterTruncated(d) ? `<div class="rules-version-note rules-version-stale">⚠ ${escapeHtml(d.matched || d.chapter)} 章內容不完整：後段條文未顯示，可能含給付條件、事前審查或用量限制，請查閱章節 PDF。</div>` : ''}
                 <pre class="chapter-content">${escapeHtml(d.content || '')}</pre>
             </details>
         `).join('');
@@ -825,6 +826,16 @@ function rulesVersionNote(iso, now = new Date()) {
         return `<div class="rules-version-note rules-version-stale">⚠ 以上全文擷取自健保署完整給付規定 ${escapeHtml(info.roc)} 版，本站已 ${info.age} 天未更新，可能不是現行規定；請以章節 PDF 為準。</div>`;
     }
     return `<div class="rules-version-note">以上全文擷取自健保署完整給付規定 ${escapeHtml(info.roc)} 版；請以章節 PDF 為準。</div>`;
+}
+
+// ── 章節內文截斷警示（issue #37）──────────────────────────────
+// 須與 build_data.py 的 CHAPTER_CONTENT_LIMIT 同值（有 pytest 擋）。
+const CHAPTER_CONTENT_LIMIT = 3000;
+
+// 以建置時寫入的 truncated 為準。舊資料檔（含 SW 快取）沒有此標記，改看字數是否恰為上限；
+// 建置端以 Unicode 字元計數，故用展開運算而非 .length（後者以 UTF-16 單位計）。
+function isChapterTruncated(d) {
+    return d.truncated === true || [...String(d.content || '')].length === CHAPTER_CONTENT_LIMIT;
 }
 
 function toggleCard(headerEl) {
