@@ -53,9 +53,12 @@ def test_main_records_every_source_chapter(run, capsys):
     assert "來源章號查無條文：1 章，影響 2 個品項：9.9.9（2）" in capsys.readouterr().out
 
 
-def test_empty_library_is_not_reported_as_missing(run):
-    """章節庫為空是解析失敗，不可把每一章都標成「來源缺章」。"""
-    assert all(i["chapterDetails"] == [] for i in run({})["data"])
+def test_empty_library_aborts_instead_of_reporting_missing(run, tmp_path):
+    """章節庫為空是解析失敗，不可把每一章都標成「來源缺章」發布。"""
+    assert bd.lookup_chapter("2.6.1", {}) == []
+    with pytest.raises(SystemExit):
+        run({})
+    assert not (tmp_path / bd.OUTPUT_FILE).exists()
 
 
 @pytest.mark.parametrize("bad", [
@@ -71,6 +74,48 @@ def test_main_aborts_on_inconsistent_records(run, monkeypatch, tmp_path, bad):
 
 
 LOOKUP = bd.lookup_chapter
+
+
+PARENTS = {n: {"title": n, "content": n} for n in ("2", "2.1", "2.1.5", "3.1")}
+
+
+def _check(raw, *details, chapters=PARENTS):
+    bd.check_chapter_records([{"licenseNumber": "L", "nhiChapter": raw, "chapterDetails": list(details)}], chapters)
+
+
+@pytest.mark.parametrize("raw,detail", [
+    ("2.1.5", {"chapter": "2.1.5"}),
+    ("2.1.5.2", {"chapter": "2.1.5.2", "matched": "2.1.5"}),
+    ("2.15", {"chapter": "2.15", "matched": "2"}),          # 2.1 是字串前綴，但不是 2.15 的上層
+    ("3.10", {"chapter": "3.10", "missing": True}),         # 同理，3.1 不是 3.10 的上層
+])
+def test_check_accepts_the_only_valid_record(raw, detail):
+    _check(raw, detail)
+    assert bd.chapter_refs(bd.lookup_chapter(raw, PARENTS)) == [detail]
+
+
+@pytest.mark.parametrize("raw,detail", [
+    ("2.1.5.2", {"chapter": "2.1.5.2", "matched": "2.1"}),                       # 不是最近的上層
+    ("2.1.5.2", {"chapter": "2.1.5.2", "matched": "3.1"}),                       # 存在，但不是上層
+    ("2.1.5.2", {"chapter": "2.1.5.2", "matched": "2.1.5.1"}),                   # 不存在
+    ("2.1.5.2", {"chapter": "2.1.5.2", "matched": "2.1.5.2"}),                   # 自己
+    ("2.15", {"chapter": "2.15", "matched": "2.1"}),                             # 只是字串前綴
+    ("2.1.5.2", {"chapter": "2.1.5.2", "missing": True}),                        # 有可用上層卻標缺章
+    ("2.1.5.2", {"chapter": "2.1.5.2", "matched": "2.1.5", "missing": True}),    # 並存
+    ("3.10", {"chapter": "3.10", "matched": "3.1", "missing": True}),            # 並存（確實缺章）
+    ("2.1.5.2", {"chapter": "2.1.5.2", "matched": "2.1.5", "missing": False}),   # missing 只能是 True 或不存在
+    ("2.1.5", {"chapter": "2.1.5", "matched": "2.1"}),                           # 有原章卻退回上層
+    ("2.1.5", {"chapter": "2.1.5", "missing": True}),                            # 有原章卻標缺章
+    ("3.10", {"chapter": "3.10"}),                                               # 缺章卻當成原章命中
+])
+def test_check_rejects_invalid_records(raw, detail):
+    with pytest.raises(ValueError, match="與章節庫不符"):
+        _check(raw, detail)
+
+
+def test_check_rejects_omitted_records_even_with_empty_library():
+    with pytest.raises(ValueError, match="不一致"):
+        _check("2.1.5", chapters={})
 
 
 def test_missing_flag_does_not_relax_dangling_reference_check():

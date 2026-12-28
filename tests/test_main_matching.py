@@ -32,7 +32,7 @@ def test_cross_kind_code_is_not_matched(monkeypatch, tmp_path, capsys):
     fda = {bd.API_37: raw37, bd.API_39: raw39, bd.API_42: raw42}
     monkeypatch.setattr(bd, "fetch_fda_json", lambda url, label: fda[url])
     monkeypatch.setattr(bd, "fetch_nhi_csv", lambda url, label: nhi)
-    monkeypatch.setattr(bd, "fetch_nhi_chapters", lambda: ({}, None))
+    monkeypatch.setattr(bd, "fetch_nhi_chapters", lambda: ({"1.1": {"title": "t", "content": "c"}}, None))
 
     bd.main()
 
@@ -67,7 +67,7 @@ def test_radiopharma_license_gets_its_nhi_code(monkeypatch, tmp_path):
     fda = {bd.API_37: raw37, bd.API_39: raw39, bd.API_42: raw42}
     monkeypatch.setattr(bd, "fetch_fda_json", lambda url, label: fda[url])
     monkeypatch.setattr(bd, "fetch_nhi_csv", lambda url, label: nhi)
-    monkeypatch.setattr(bd, "fetch_nhi_chapters", lambda: ({}, None))
+    monkeypatch.setattr(bd, "fetch_nhi_chapters", lambda: ({"1.1": {"title": "t", "content": "c"}}, None))
 
     bd.main()
 
@@ -92,7 +92,7 @@ def test_legacy_rare_collision_is_not_primary(monkeypatch, tmp_path, capsys):
     fda = {bd.API_37: raw37, bd.API_39: raw39, bd.API_42: raw42}
     monkeypatch.setattr(bd, "fetch_fda_json", lambda url, label: fda[url])
     monkeypatch.setattr(bd, "fetch_nhi_csv", lambda url, label: nhi)
-    monkeypatch.setattr(bd, "fetch_nhi_chapters", lambda: ({}, None))
+    monkeypatch.setattr(bd, "fetch_nhi_chapters", lambda: ({"1.1": {"title": "t", "content": "c"}}, None))
 
     bd.main()
 

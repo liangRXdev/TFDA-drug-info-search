@@ -621,17 +621,26 @@ def referenced_chapters(items, chapters):
 
 
 def check_chapter_records(items, chapters):
-    """每個來源章號都要有一筆查找結果，且 missing 只能用在章節庫確實沒有的章號（issue #41）。
-    不符即拋 ValueError：這是程式或資料異常，不可當成「來源缺章」發布。"""
-    if not chapters:
-        return      # 沒有章節庫可對照；曾有條文而歸零者，已由 main() 的章節數守門中止
+    """每個來源章號都要有一筆查找結果，且狀態須與章節庫相符（issue #41）。
+    不符即拋 ValueError：這是程式或資料異常，不可當成「來源缺章」發布。
+
+    每筆只有一種合法內容：有原章 → {chapter}；否則有上層 → matched 須為最近的那一層；
+    都沒有才是 missing。逐筆比對整個 dict，matched 與 missing 並存、或多出欄位也會擋下。
+    刻意不呼叫 lookup_chapter()：用被檢查的函式算預期值，等於沒有檢查。
+    """
     for it in items:
         details = it["chapterDetails"]
-        if [d["chapter"] for d in details] != split_chapter_numbers(it["nhiChapter"]):
+        if [d.get("chapter") for d in details] != split_chapter_numbers(it["nhiChapter"]):
             raise ValueError(f"{it['licenseNumber']}：章節查找結果與來源章號 {it['nhiChapter']!r} 不一致")
         for d in details:
-            if d.get("missing") and d["chapter"] in chapters:
-                raise ValueError(f"{it['licenseNumber']}：{d['chapter']} 章有條文卻標為查無條文")
+            num = d["chapter"]
+            expected = {"chapter": num}
+            if num not in chapters:
+                # num 的上層中最長者即最近一層；補上「.」以免 2.1 被當成 2.15 的上層
+                parents = [c for c in chapters if num.startswith(c + ".")]
+                expected.update({"matched": max(parents, key=len)} if parents else {"missing": True})
+            if d != expected:
+                raise ValueError(f"{it['licenseNumber']}：章節查找結果 {d} 與章節庫不符，應為 {expected}")
 
 
 def report_missing_chapters(items):
@@ -1284,8 +1293,11 @@ def main():
     drops = check_record_drop(prev_version, len(output), matched_nhi)
     prev_chapters = load_previous_chapters_total()
     # 章節歸零必為缺檔或解析失敗，不可能是真實刪減，ALLOW_RECORD_DROP 也不放行
-    if prev_chapters and not nhi_chapters:
-        sys.exit(f"⚠  給付規定章節 {prev_chapters:,} → 0，{LOCAL_PDF_PATH} 缺檔或解析失敗，"
+    # 不以「有前版可比」為前提：首次建置或讀不到前版時照樣中止，否則整批解析失敗會被
+    # 前端逐章顯示成「條文未能取得」，看起來像個別缺章（issue #41）
+    if not nhi_chapters:
+        before = f"{prev_chapters:,}" if prev_chapters else "前版不明"
+        sys.exit(f"⚠  給付規定章節 {before} → 0，{LOCAL_PDF_PATH} 缺檔或解析失敗，"
                  "中止以防止條文全文整批消失")
     chapter_drop = check_chapter_drop(prev_chapters, len(nhi_chapters))
     if chapter_drop:
