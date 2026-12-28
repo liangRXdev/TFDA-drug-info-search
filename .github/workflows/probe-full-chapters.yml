@@ -1,0 +1,36 @@
+# 暫時性整合驗證（issue #37），測完即刪。唯讀：不 commit、不發布
+name: Probe Full Chapters
+on:
+  push:
+    branches: [claude/issue-37-full-chapters]
+    paths: ['.github/workflows/probe-full-chapters.yml']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
+      - run: pip install -q -r requirements-dev.txt && python -m pytest tests/ -q
+      - run: python update_nhi_rules.py
+      - run: python build_data.py
+      - run: |
+          python - <<'PY'
+          import gzip, json, subprocess
+          s = open("drugs_data.json", "rb").read(); d = json.loads(s)
+          old = json.loads(subprocess.check_output(["git", "show", "HEAD:drugs_data.json"]))
+          ch = d["chapters"]
+          print("CHECK keys", list(d), "raw", len(s) / 1e6, "gz", len(gzip.compress(s, 6)) / 1e6)
+          print("CHECK meta", d["_meta"])
+          refs = lambda x: [(c["chapter"], c.get("matched")) for c in x["chapterDetails"]]
+          a = {x["licenseNumber"]: refs(x) for x in old["data"]}; b = {x["licenseNumber"]: refs(x) for x in d["data"]}
+          print("CHECK chapters", len(ch), "table", [k for k in ch if ch[k].get("table")], "ref diffs vs main", sum(a.get(k) != v for k, v in b.items()))
+          strip = lambda it: {k: v for k, v in it.items() if k != "chapterDetails"}
+          o = {x["licenseNumber"]: strip(x) for x in old["data"]}
+          print("CHECK other-field diffs vs main", sum(o.get(x["licenseNumber"]) != strip(x) for x in d["data"]))
+          assert "每日限處方1粒" in ch["9.43"]["content"] and "登錄與結案作業" in ch["9.69"]["content"] and "給付規定表二" in ch["2.6.1"]["content"]
+          PY
