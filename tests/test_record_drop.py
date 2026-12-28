@@ -78,7 +78,7 @@ def build(monkeypatch, tmp_path):
     fda = {bd.API_37: raw37, bd.API_39: raw39, bd.API_42: raw42}
     monkeypatch.setattr(bd, "fetch_fda_json", lambda url, label: fda[url])
     monkeypatch.setattr(bd, "fetch_nhi_csv", lambda url, label: nhi)
-    monkeypatch.setattr(bd, "fetch_nhi_chapters", lambda: ({}, None))
+    monkeypatch.setattr(bd, "fetch_nhi_chapters", lambda: ({"1.1": {"title": "t", "content": "c"}}, None))
     return tmp_path
 
 
@@ -170,11 +170,28 @@ def test_load_previous_chapters_total_from_real_output():
 def test_main_aborts_when_chapters_vanish_even_with_override(build, monkeypatch):
     """pdftotext 失敗時 fetch_nhi_chapters 回空：原本照常發布，條文全文整批消失。"""
     prev = _write_prev_data(build, 637)
+    _use_chapters(monkeypatch, 0)
     monkeypatch.setenv("ALLOW_RECORD_DROP", "1")
     with pytest.raises(SystemExit) as exc:
         bd.main()
     assert "637 → 0" in str(exc.value.code)
     assert (build / bd.OUTPUT_FILE).read_text(encoding="utf-8") == prev
+
+
+@pytest.mark.parametrize("prev", [None, "{broken", '{"_meta":{"totalRecords":1},"data":[]}',
+                                  '{"_meta":{"chaptersTotal":0},"data":[]}'])
+def test_main_aborts_on_empty_library_without_usable_previous(build, monkeypatch, prev):
+    """issue #41：首次建置或讀不到前版章節數時，整批解析失敗也不可發布成「個別缺章」。"""
+    out = build / bd.OUTPUT_FILE
+    if prev is not None:
+        out.write_text(prev, encoding="utf-8")
+    _use_chapters(monkeypatch, 0)
+    monkeypatch.setenv("ALLOW_RECORD_DROP", "1")
+    with pytest.raises(SystemExit) as exc:
+        bd.main()
+    assert "前版不明 → 0" in str(exc.value.code)
+    assert (out.read_text(encoding="utf-8") if out.exists() else None) == prev
+    assert not (build / bd.VERSION_FILE).exists()
 
 
 def test_main_chapter_drop_blocked_then_allowed(build, monkeypatch):

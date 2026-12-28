@@ -1,0 +1,24 @@
+{
+  "_說明": "issue #41：來源章號 → 查找結果 → 畫面。test_chapter_status.py 以 raw／link 跑完整 build_data.main()，輸出須等於 chapterDetails；chapter_status.spec.mjs 把同一份輸出載入頁面檢查畫面。改契約先改這裡。",
+  "chapters": {
+    "2.6.1": { "title": "降血脂藥物", "content": "2.6.1. 降血脂藥物\n原章條文甲。" },
+    "3.1": { "title": "抗生素", "content": "3.1. 抗生素\n父章條文乙。" }
+  },
+  "cases": [
+    { "name": "未列章節", "n": 201, "raw": "", "link": "", "chapterDetails": [] },
+    { "name": "原章命中", "n": 202, "raw": "2.6.1.", "link": "https://info.nhi.gov.tw/api/INAE3000/INAE3000S01/getPDF?DurgFileName=2.6.1._20250101.pdf",
+      "chapterDetails": [{ "chapter": "2.6.1" }] },
+    { "name": "父章替代", "n": 203, "raw": "3.1.5.2.", "link": "", "chapterDetails": [{ "chapter": "3.1.5.2", "matched": "3.1" }] },
+    { "name": "全部查無", "n": 204, "raw": "9.9.9.", "link": "", "chapterDetails": [{ "chapter": "9.9.9", "missing": true }] },
+    { "name": "部分查無", "n": 205, "raw": "2.6.1.,9.9.9.", "link": "https://info.nhi.gov.tw/api/INAE3000/INAE3000S01/getPDF?DurgFileName=9.9.9._20250101.pdf,https://info.nhi.gov.tw/api/INAE3000/INAE3000S01/getPDF?DurgFileName=2.6.1._20250101.pdf",
+      "chapterDetails": [{ "chapter": "2.6.1" }, { "chapter": "9.9.9", "missing": true }] },
+    { "name": "無健保對應", "n": 206, "raw": null, "link": "", "chapterDetails": [] }
+  ],
+  "splitNumbers": [
+    ["2.6.1.,9.9.9.", ["2.6.1", "9.9.9"]],
+    [" 2.6.1 ； 3.1，3.1.;2.6.1", ["2.6.1", "3.1"]],
+    [",,.", []],
+    ["", []],
+    [null, []]
+  ]
+}

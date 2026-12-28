@@ -205,8 +205,9 @@ def test_lookup_falls_back_to_parent_chapter():
     assert result[0]["title"] == "抗生素"
 
 
-def test_lookup_unknown_chapter_returns_nothing():
-    assert lookup_chapter("9.9.9", CHAPTERS) == []
+def test_lookup_unknown_chapter_is_recorded_as_missing():
+    """issue #41：原本直接略過，多章節品項缺了哪一章無從察覺。"""
+    assert lookup_chapter("9.9.9", CHAPTERS) == [{"chapter": "9.9.9", "missing": True}]
 
 
 @pytest.mark.parametrize("raw", ["", None, "   ", ",,,"])
