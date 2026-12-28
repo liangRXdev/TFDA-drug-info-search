@@ -74,9 +74,7 @@ async function initDatabase() {
         versionInfo = version;
         const total = (meta.totalRecords || drugDatabase.length).toLocaleString();
         const nhi   = (meta.nhiRecords || 0).toLocaleString();
-        const date  = version && version.generatedAt
-            ? new Date(version.generatedAt).toLocaleDateString('zh-TW')
-            : '未知';
+        const date  = buildDateText(version && version.generatedAt);
 
         buildIndexes();
 
@@ -693,6 +691,7 @@ function buildCard(drug, keyword = '') {
                 ${isChapterTruncated(d) ? `<div class="rules-version-note rules-version-stale">⚠ ${escapeHtml(d.matched || d.chapter)} 章內容不完整：後段條文未顯示，可能含給付條件、事前審查或用量限制，請查閱章節 PDF。</div>` : ''}
                 ${d.corrupt ? `<div class="rules-version-note rules-version-stale">⚠ 本站資料缺少此章條文（資料異常），請重新整理頁面；仍未顯示時請查閱健保署原文。${chapterSourceLink(d.matched || d.chapter, chapterLinks)}</div>` : ''}
                 ${d.table ? `<div class="rules-version-note rules-version-stale">⚠ 本章含多欄表格，欄位可能錯位，請以章節 PDF 為準。</div>` : ''}
+                ${pendingEffectiveNote(d.content)}
                 <pre class="chapter-content">${escapeHtml(d.content || '')}</pre>
                 ${isLongChapter(d) ? '<button type="button" class="chapter-expand" aria-expanded="false">展開全文</button>' : ''}
             </details>
@@ -830,15 +829,65 @@ function rulesVersionInfo(iso, now = new Date()) {
     return { roc: `${y - 1911}.${mo}.${d}`, age: Math.floor((today - t) / 86400000) };
 }
 
-function rulesVersionNote(iso, now = new Date()) {
+// data_version.json 的時間由 runner 寫入，是沒有標時區的 UTC；直接 new Date() 會被當成當地時間，
+// 台灣清晨完成的建置會顯示成前一天。一律以台灣日期呈現；格式不明回 null。
+function twBuildDate(iso) {
+    if (typeof iso !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(iso)) return null;
+    const t = Date.parse(/(?:Z|[+-]\d{2}:?\d{2})$/.test(iso) ? iso : iso + 'Z');
+    if (Number.isNaN(t)) return null;
+    const d = new Date(t + 8 * 3600000);
+    return { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate() };
+}
+
+function buildDateText(iso) {
+    const b = twBuildDate(iso);
+    return b ? `${b.y}/${b.m}/${b.d}` : '未知';
+}
+
+// 三種日期意義不同，並列說明（issue #36）：條文版本日＝健保署 PDF 的版本；
+// 資料建置日＝本站資料最近一次更新；條款生效日＝條文內逐條標示
+function rulesVersionNote(iso, now = new Date(), builtAt = versionInfo && versionInfo.generatedAt) {
     const info = rulesVersionInfo(iso, now);
-    if (!info) {
-        return `<div class="rules-version-note rules-version-stale">⚠ 以上給付規定全文的版本不明，可能不是現行規定；請以章節 PDF 為準。</div>`;
+    const stale = !info || info.age > NHI_RULES_STALE_DAYS;
+    const lead = !info
+        ? '⚠ 以上給付規定全文的版本不明，可能不是現行規定；請以章節 PDF 為準。'
+        : stale
+            ? `⚠ 以上全文擷取自健保署完整給付規定 ${escapeHtml(info.roc)} 版，本站已 ${info.age} 天未更新，可能不是現行規定；請以章節 PDF 為準。`
+            : `以上全文擷取自健保署完整給付規定 ${escapeHtml(info.roc)} 版；請以章節 PDF 為準。`;
+    const built = twBuildDate(builtAt);
+    return `<div class="rules-version-note${stale ? ' rules-version-stale' : ''}">${lead}${RULES_PAGE_LINK}
+        <dl class="rules-dates">
+            <div><dt>條文版本日</dt><dd>${info ? escapeHtml(info.roc) : '不明'}（健保署公布的版本）</dd></div>
+            <div><dt>資料建置日</dt><dd>${built ? `${built.y - 1911}.${built.m}.${built.d}` : '未知'}（本站資料最近一次更新）</dd></div>
+            <div><dt>條款生效日</dt><dd>見條文內括號日期，如 (115/12/1)，各條款不同</dd></div>
+        </dl>
+    </div>`;
+}
+
+// 條文內標示、今日尚未生效的條款日期（如 116/1/1），由近到遠。健保署會提前公布整合後的新版全文，
+// 未生效的修訂已寫在條文裡，藥師須看得出來。只認「括號內全是日期」的標示：條文另有
+// 「於114/5/1前已使用…」這類期限，以及 184/55/22 mcg 這類劑量，都不是生效日。
+function pendingEffectiveDates(content, now = new Date()) {
+    const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+    const found = new Map();
+    for (const [, group] of String(content || '').matchAll(/[（(]([\d/、,，\s]+)[)）]/g)) {
+        // 不用後行斷言（?<!）：iOS Safari 16.4 之前不支援，會使整支 app.js 無法載入
+        for (const text of group.split(/[、,，\s]+/)) {
+            const parts = /^(\d{2,3})\/(\d{1,2})\/(\d{1,2})$/.exec(text);
+            if (!parts) continue;
+            const [, y, m, d] = parts;
+            const t = Date.UTC(Number(y) + 1911, m - 1, Number(d));
+            const back = new Date(t);
+            if (back.getUTCMonth() === m - 1 && back.getUTCDate() === Number(d) && t > today) found.set(t, text);
+        }
     }
-    if (info.age > NHI_RULES_STALE_DAYS) {
-        return `<div class="rules-version-note rules-version-stale">⚠ 以上全文擷取自健保署完整給付規定 ${escapeHtml(info.roc)} 版，本站已 ${info.age} 天未更新，可能不是現行規定；請以章節 PDF 為準。</div>`;
-    }
-    return `<div class="rules-version-note">以上全文擷取自健保署完整給付規定 ${escapeHtml(info.roc)} 版；請以章節 PDF 為準。</div>`;
+    return [...found].sort((x, y) => x[0] - y[0]).map(x => x[1]);
+}
+
+function pendingEffectiveNote(content) {
+    const dates = pendingEffectiveDates(content);
+    if (!dates.length) return '';
+    return `<div class="rules-version-note rules-version-stale">⚠ 本章含尚未生效的修訂：標示 ${escapeHtml(dates.join('、'))} 者自該日起生效，生效前請核對修訂前規定。</div>`;
 }
 
 // ── 章節條文（issue #37）──────────────────────────────────────
@@ -1157,8 +1206,7 @@ function renderUsLabel(entry, key, meta) {
     const others = n > 1
         ? `同成分同途徑另有 ${n - 1} 份仿單，內容可能因改版時間而略有差異，請見 DailyMed。` : '';
     const exportDate = meta && typeof meta.openfdaExportDate === 'string' ? escapeHtml(meta.openfdaExportDate) : '未知';
-    const built = versionInfo && versionInfo.usLabelGeneratedAt
-        ? new Date(versionInfo.usLabelGeneratedAt).toLocaleDateString('zh-TW') : '未知';
+    const built = buildDateText(versionInfo && versionInfo.usLabelGeneratedAt);
     parts.push(`<div class="us-label-source">
         <div>代表仿單：${usSourceLine(entry.r)}</div>
         <div>${others}openFDA 資料日期 ${exportDate}；本站建置 ${escapeHtml(built)}。</div>

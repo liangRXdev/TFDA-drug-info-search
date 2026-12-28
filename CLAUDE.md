@@ -30,7 +30,7 @@
 
    **離線開啟頁面靠 `offlineFallback()`**：頁面網址是目錄（`…/TFDA-drug-info-search/`），預快取鍵卻是 `./index.html`，兩者不同；SW 每次改版會清掉舊快取，目錄網址的快取也一起消失。所以開啟頁面的請求找不到快取時，要改回預快取的 `index.html`（`tests/sw.spec.mjs` 釘住）。改 install 清單裡的 `index.html` 路徑時，要同步改這裡。
 
-2. **改 `index.html` 或 `app.js` → 升 `sw.js` 的 `STATIC_CACHE` 版本**（目前 `tfda-static-v17`）。三個 cache 各自獨立編號（static / data / fonts），只升動到的那個。
+2. **改 `index.html` 或 `app.js` → 升 `sw.js` 的 `STATIC_CACHE` 版本**（目前 `tfda-static-v18`）。三個 cache 各自獨立編號（static / data / fonts），只升動到的那個。
    **清舊快取只刪自家三個家族前綴**（`OWN_PREFIXES`）：`liangrxdev.github.io` 由所有專案頁共用 origin，Cache Storage 不依 SW scope 隔離，`!ALL_CACHES.includes(k)` 會刪光同網域其他工具的快取（2026-09-12 修正）。不要縮成 `'tfda-'`——TFDA-drug-id-quiz 的快取也以它開頭。
 
 3. **CSP 是 `<meta>` 標籤不是 `_headers`**。`script-src 'self'` 意味著**不能寫 inline `<script>` 或 inline event handler**（`onclick=` 等）——JS 一律進 `app.js`。這裡不需要算 hash（那是 pharmacy-portal 的做法）。
@@ -62,6 +62,8 @@
   - 附表自行首「附表一」起切除；找不到附表起點或單章超過 `MAX_CHAPTER_CHARS`（6 萬字）→ 新 PDF 拒收、建置中止（`chapter_text_problems`，兩處共用）
   - 一行有三欄以上的章節標 `table`，前端警示欄位可能錯位；依空白間距推論，PDF 改版後看一眼建置輸出的章節清單
 - **給付規定版本日**取自每頁頁首「(115.10.22更新)」（`parse_rules_version`，與 `parse_chapters` 剔除頁首共用同一樣式），存 `_meta.nhiRulesVersion`（ISO）——它隨章節內容變，不是建置時間戳，所以不放 `data_version.json`。超過 `NHI_RULES_STALE_DAYS = 45` 天或抽不到版本 → 建置印 `::warning::` 並寫進 job summary，**只警示不中止**；前端在章節全文下方標示版本，過期／版本不明時改成警示樣式。`app.js` 有同名常數，有 pytest 擋
+- **三種日期分開標示**（issue #36）：條文版本日（`_meta.nhiRulesVersion`）、資料建置日（`data_version.json` 的 `generatedAt`，資料無變動時不更新）、條款生效日（條文內括號日期）。健保署會提前公布含未生效修訂的全文，前端 `pendingEffectiveDates()` 依使用者當日日期警示；只認「括號內全是日期」者，不要放寬——「於114/5/1前」是期限、`184/55/22 mcg` 是劑量
+- **`data_version.json` 的時間是未標時區的 UTC**，前端一律用 `twBuildDate()`／`buildDateText()` 轉台灣日期，不要直接 `new Date()`
 
 改匹配或日期邏輯前**先看 `tests/` 釘住的行為**——那些測試就是規格。
 

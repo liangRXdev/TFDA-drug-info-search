@@ -204,3 +204,68 @@ describe('條文集中存放的新格式（issue #37）', () => {
     assert.equal(btn.textContent, '展開全文');
   });
 });
+
+describe('官方來源與三種日期（issue #36）', () => {
+  const text = html => { const d = win.document.createElement('div'); d.innerHTML = html; return d; };
+
+  test('並列條文版本日、資料建置日、條款生效日，並附官方來源', () => {
+    const el = text(win.rulesVersionNote('2026-10-22', NOW(), '2026-11-10T03:00:00.123456'));
+    const rows = [...el.querySelectorAll('.rules-dates > div')].map(r => [r.querySelector('dt').textContent, r.querySelector('dd').textContent]);
+    assert.deepEqual(rows.map(r => r[0]), ['條文版本日', '資料建置日', '條款生效日']);
+    assert.match(rows[0][1], /^115\.10\.22/);
+    assert.match(rows[1][1], /^115\.11\.10/);
+    assert.match(rows[2][1], /括號日期/);
+    assert.equal(el.querySelector('a').href, 'https://www.nhi.gov.tw/ch/np-2508-1.html');
+  });
+
+  test('過期與版本不明時仍附來源與日期；缺建置時間顯示未知', () => {
+    for (const iso of ['2026-09-22', null]) {
+      const el = text(win.rulesVersionNote(iso, NOW(), undefined));
+      assert.ok(el.querySelector('.rules-version-stale a'));
+      assert.match(el.textContent, /資料建置日\s*未知/);
+    }
+    assert.match(text(win.rulesVersionNote(null, NOW())).textContent, /條文版本日\s*不明/);
+  });
+
+  for (const [iso, want] of [
+    ['2026-12-14T16:22:10.123456', '2026/12/15'],   // UTC 16:22 = 台灣隔日 00:22（實際發生過）
+    ['2026-12-14T15:59:59', '2026/12/14'],
+    ['2026-12-31T16:00:00Z', '2027/1/1'],
+    ['2026-12-15T00:22:10+08:00', '2026/12/15'],
+    ['2026-12-15', '未知'], ['x', '未知'], [null, '未知'], [undefined, '未知'], ['2026-99-99T00:00:00', '未知'],
+  ]) {
+    test(`建置時間轉台灣日期：${iso} → ${want}`, () => assert.equal(win.buildDateText(iso), want));
+  }
+});
+
+describe('尚未生效的條款（issue #36）', () => {
+  const at = (y, m, d) => new win.Date(y, m - 1, d, 23, 30);
+  const pend = (s, now = at(2026, 12, 28)) => [...win.pendingEffectiveDates(s, now)];
+
+  test('取出未生效日期：去重、由近到遠、跨行與全形括號', () => {
+    assert.deepEqual(pend('甲（115/12/1、116/2/1）乙(109/12/1、\n   116/1/1) 丙(116/1/1)'), ['116/1/1', '116/2/1']);
+  });
+
+  test('生效當日起不再警示', () => {
+    assert.deepEqual(pend('(116/1/1)', at(2026, 12, 31)), ['116/1/1']);
+    assert.deepEqual(pend('(116/1/1)', at(2027, 1, 1)), []);
+  });
+
+  for (const s of ['Trelegy Ellipta 184/55/22 mcg', '(184/55/22)', '(限用 Trimbow 184/5/12 mcg)', '惟於116/5/1前已使用',
+    '(116/2/30)', '(116/13/1)', '(1161/1/1)', '(99/1/1)', '', null]) {
+    test(`不是未生效的條款日期：${JSON.stringify(s)}`, () => assert.deepEqual(pend(s), []));
+  }
+
+  test('卡片：警示在條文之前，只標示該章；已生效者不警示', () => {
+    const y = new Date().getFullYear() - 1911;
+    win.__setMeta({ nhiRulesVersion: daysAgo(10) });
+    win.__setChapters({
+      '9.1': { title: 'a', content: `甲(${y + 1}/12/31)` }, '9.2': { title: 'b', content: '乙(100/1/1)' } });
+    const el = win.document.createElement('div');
+    el.innerHTML = win.buildCard({ ...chapterDrug, nhiChapter: '9.1,9.2', chapterDetails: [{ chapter: '9.1' }, { chapter: '9.2' }] });
+    const [a, b] = el.querySelectorAll('.chapter-details');
+    assert.match(a.textContent, new RegExp(`尚未生效的修訂：標示 ${y + 1}/12/31 者`));
+    assert.ok(a.innerHTML.indexOf('尚未生效') < a.innerHTML.indexOf('chapter-content'));
+    assert.doesNotMatch(b.textContent, /尚未生效/);
+  });
+});
