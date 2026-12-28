@@ -69,7 +69,7 @@ Designed around the lookup pain points of clinical staff and the public, the fro
 ## Data Pipeline
 
 Data updates follow this automated flow:
-1. **Trigger:** GitHub Actions runs every Monday at 01:37 UTC (09:37 Taiwan), with a Tuesday 02:37 UTC (10:37 Taiwan) fallback. It can also be started manually via `workflow_dispatch`, and runs on pushes to main that change the ETL scripts or `nhi_payment_rules.pdf`.
+1. **Trigger:** GitHub Actions runs every Monday at 10:37 UTC (18:37 Taiwan), with a Tuesday 11:37 UTC (19:37 Taiwan) fallback; GitHub may start scheduled runs hours late. It can also be started manually via `workflow_dispatch`, and runs on pushes to main that change the ETL scripts or `nhi_payment_rules.pdf`.
 2. **Setup:** Installs the required Python modules from `requirements.txt`.
 3. **Fetch:** `build_data.py` sends HTTP GET requests to the TFDA server and downloads the large raw JSON datasets, plus the NHI drug-item CSV; full reimbursement chapter text is parsed (with `pdftotext`) from `nhi_payment_rules.pdf`, which `update_nhi_rules.py` refreshes before the build.
 4. **Cleanse:** Removes fields the frontend doesn't need to minimize size, and builds an integrated structure keyed on the license number.
