@@ -125,3 +125,65 @@ def test_main_proceeds_within_limit(build):
     _write_prev(build, 1, 1)
     bd.main()
     assert (build / bd.OUTPUT_FILE).exists()
+
+
+# ── 給付規定章節數守門（issue #36）─────────────────────────────
+def _chapters(n):
+    return {f"{i // 90 + 1}.{i % 90 + 1}": {"title": "t", "content": "c"} for i in range(n)}
+
+
+def _write_prev_data(path, total):
+    text = json.dumps({"_meta": {"totalRecords": 1, "chaptersTotal": total}, "data": []}, separators=(",", ":"))
+    (path / bd.OUTPUT_FILE).write_text(text, encoding="utf-8")
+    return text
+
+
+def _use_chapters(monkeypatch, n):
+    monkeypatch.setattr(bd, "fetch_nhi_chapters", lambda: (_chapters(n), None))
+
+
+@pytest.mark.parametrize("before, now, blocked", [
+    (600, 588, False), (600, 587, True), (600, 700, False), (None, 0, False)])
+def test_chapter_drop_limit(before, now, blocked):
+    assert bool(bd.check_chapter_drop(before, now)) is blocked
+
+
+@pytest.mark.parametrize("content, expected", [
+    ('{"_meta":{"chaptersTotal":637},"data":[]}', 637),
+    ('{"_meta": {"chaptersTotal": 637}, "data": [', 637),      # 只讀檔頭，不解析整份
+    ('{"_meta":{}}', None), ('{"_meta":[]}', None), ("{broken", None), ("", None),
+    ('{"_meta":{"chaptersTotal":0}}', None), ('{"_meta":{"chaptersTotal":true}}', None),
+])
+def test_load_previous_chapters_total(tmp_path, content, expected):
+    p = tmp_path / "d.json"
+    p.write_text(content, encoding="utf-8")
+    assert bd.load_previous_chapters_total(p) == expected
+    assert bd.load_previous_chapters_total(tmp_path / "nope.json") is None
+
+
+def test_load_previous_chapters_total_from_real_output():
+    """釘住 _meta 位於正式資料檔的檔頭；輸出順序若改變，守門會靜默失效。"""
+    root = bd.os.path.dirname(bd.os.path.abspath(bd.__file__))
+    assert bd.load_previous_chapters_total(bd.os.path.join(root, bd.OUTPUT_FILE)) > 500
+
+
+def test_main_aborts_when_chapters_vanish_even_with_override(build, monkeypatch):
+    """pdftotext 失敗時 fetch_nhi_chapters 回空：原本照常發布，條文全文整批消失。"""
+    prev = _write_prev_data(build, 637)
+    monkeypatch.setenv("ALLOW_RECORD_DROP", "1")
+    with pytest.raises(SystemExit) as exc:
+        bd.main()
+    assert "637 → 0" in str(exc.value.code)
+    assert (build / bd.OUTPUT_FILE).read_text(encoding="utf-8") == prev
+
+
+def test_main_chapter_drop_blocked_then_allowed(build, monkeypatch):
+    prev = _write_prev_data(build, 637)
+    _use_chapters(monkeypatch, 600)
+    with pytest.raises(SystemExit) as exc:
+        bd.main()
+    assert "給付規定章節 637 → 600" in str(exc.value.code)
+    assert (build / bd.OUTPUT_FILE).read_text(encoding="utf-8") == prev
+    monkeypatch.setenv("ALLOW_RECORD_DROP", "1")
+    bd.main()
+    assert bd.load_previous_chapters_total() == 600

@@ -62,7 +62,7 @@ def test_timestamp_only_changes_do_not_commit():
     assert not re.search(r"files=.*data_version", s)
 
 
-@pytest.mark.parametrize("path", ["build_us_label.py", "us_label.py"])
+@pytest.mark.parametrize("path", ["build_us_label.py", "us_label.py", "update_nhi_rules.py"])
 def test_rule_changes_trigger_rebuild(path):
     m = re.search(r"^  push:\n(.*?)(?=^\S|^permissions)", YML, re.S | re.M)
     assert m and f"- '{path}'" in m.group(1)
@@ -76,3 +76,30 @@ def test_record_drop_override_only_on_manual_dispatch():
     expr = m.group(1)
     assert "github.event_name == 'workflow_dispatch'" in expr and "inputs.allow_record_drop" in expr
     assert re.search(r"allow_record_drop:\s*\n(?:\s+.*\n)*?\s+default:\s*false", YML)
+
+
+# ── 給付規定 PDF 自動更新（issue #36）───────────────────────────
+def test_nhi_rules_step_is_isolated_and_before_build():
+    s = step("Update NHI rules PDF")
+    assert re.search(r"id:\s*nhi_rules", s) and "python update_nhi_rules.py" in s
+    assert re.search(r"continue-on-error:\s*true", s) and re.search(r"timeout-minutes:\s*\d+", s)
+    restore = step("Restore NHI rules PDF on failure")
+    assert "if: steps.nhi_rules.outcome != 'success'" in restore
+    assert "git checkout -- nhi_payment_rules.pdf" in restore
+    order = [m.group(1) for m in re.finditer(r"^      - name: (.+)$", YML, re.M)]
+    assert order.index("Install system dependencies") < order.index("Update NHI rules PDF") \
+        < order.index("Restore NHI rules PDF on failure") < order.index("Build drug database")
+
+
+def test_commit_includes_rules_pdf():
+    """漏掉的話站上條文是新版、repo 內 PDF 是舊版，下次建置又重做一次。"""
+    s = step("Commit and push if changed")
+    assert s.index('files="$files nhi_payment_rules.pdf"') < s.index("git add $files")
+
+
+def test_review_flag_runs_after_publish_and_covers_crashes():
+    order = re.findall(r"^      - name: (.+)$", YML, re.M)
+    assert order.index("Commit and push if changed") < order.index("Flag NHI rules PDF for review")
+    s = step("Flag NHI rules PDF for review")
+    assert "steps.nhi_rules.outcome != 'success' && steps.nhi_rules.outputs.needs_review != 'false'" in s
+    assert "exit 1" in s

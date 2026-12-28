@@ -70,6 +70,10 @@ MAX_BAD_DATE_RATIO = 0.01
 # （workflow_dispatch 的 allow_record_drop 輸入），否則上一版永不更新、守門永遠卡住。
 MAX_RECORD_DROP_RATIO = 0.10
 
+# 給付規定章節數的降幅上限（issue #36）。比筆數嚴：115.9.22～12.23 四版相鄰最多少 1 章，
+# 少十幾章就代表解析出錯。update_nhi_rules.py 換檔前也用同一上限。
+MAX_CHAPTER_DROP_RATIO = 0.02
+
 RETRY_BASE_SEC = 5   # 下載重試的退避基數（指數成長：5、10、20…）
 
 # 健保署 API 偶發「未回應即斷線」（RemoteDisconnected；2026-08-30、10-11 兩次
@@ -218,10 +222,10 @@ def fetch_nhi_csv(url, label):
 
 
 # ── 解析健保署完整給付規定 PDF（章節對照備援）───────────────────
-# 本地 PDF 路徑（放在 repo 根目錄，由維護者定期手動更新）
+# 本地 PDF 路徑（放在 repo 根目錄，由 update_nhi_rules.py 自動更新，也可人工覆蓋）
 LOCAL_PDF_PATH = "nhi_payment_rules.pdf"
 
-# PDF 為人工更新，沒有其他機制會發現它過期（2026-11-11）。健保署約每月改版一次
+# 自動更新持續失敗或被擋下時的最後一道提醒（2026-11-11）。健保署約每月改版一次
 # （115.5.22 → 6.23 → 7.23 → 8.21 → 9.22 → 10.22），超過此天數即在建置輸出／
 # job summary 警示。只警示不中止：舊版全文仍優於沒有全文，且章節連結不受影響。
 # app.js 的 NHI_RULES_STALE_DAYS 須同值（有 pytest 擋）。
@@ -259,7 +263,7 @@ def rules_staleness_warning(version, today, max_days=NHI_RULES_STALE_DAYS):
     if age > max_days:
         roc = f"{version.year - 1911}.{version.month}.{version.day}"
         return (f"健保給付規定 PDF 為 {roc} 版，已 {age} 天未更新（上限 {max_days} 天），"
-                f"請至健保署下載新版取代 {LOCAL_PDF_PATH}")
+                f"請查看自動更新步驟的失敗原因，或至健保署下載新版取代 {LOCAL_PDF_PATH}")
     return None
 
 
@@ -284,11 +288,29 @@ def report_rules_staleness(version, today):
     return warning
 
 
+def extract_pdf_text(path):
+    """以 pdftotext -layout 抽出全文；失敗拋 OSError 或 SubprocessError。"""
+    # 用暫存目錄而非在 repo 根目錄產生 _extracted.txt：
+    # 原作法在 pdftotext 失敗或程序中斷時會把中間檔留在工作目錄，
+    # 且該檔未列入 .gitignore，有被誤 commit 的風險。
+    with tempfile.TemporaryDirectory() as tmpdir:
+        txt_path = os.path.join(tmpdir, "extracted.txt")
+        result = subprocess.run(
+            ["pdftotext", "-enc", "UTF-8", "-layout", path, txt_path],
+            capture_output=True, timeout=120
+        )
+        if result.returncode != 0:
+            raise subprocess.SubprocessError(
+                f"pdftotext 結束碼 {result.returncode}：{result.stderr.decode('utf-8', 'replace').strip()}")
+        with open(txt_path, "r", encoding="utf-8") as f:
+            return f.read()
+
+
 def fetch_nhi_chapters():
     """
     從本地 PDF 解析健保給付規定章節對照，回傳 (chapters, 版本日 date|None)。
-    健保署官網會擋爬蟲（403），改由維護者定期手動下載 PDF 放入 repo。
-    下載來源：https://www.nhi.gov.tw/ch/cp-13108-67ddf-2508-1.html
+    PDF 由 update_nhi_rules.py 於建置前更新。解析失敗回 ({}, None)，
+    由 main() 的章節數守門決定是否中止。
     """
     print("\n  📖 解析健保署完整給付規定 PDF...")
 
@@ -299,23 +321,8 @@ def fetch_nhi_chapters():
 
     print(f"     ℹ  讀取本地 PDF：{LOCAL_PDF_PATH}（{os.path.getsize(LOCAL_PDF_PATH)/1e6:.1f} MB）")
 
-    # 用暫存目錄而非在 repo 根目錄產生 _extracted.txt：
-    # 原作法在 pdftotext 失敗或程序中斷時會把中間檔留在工作目錄，
-    # 且該檔未列入 .gitignore，有被誤 commit 的風險。
     try:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            txt_path = os.path.join(tmpdir, "extracted.txt")
-            result = subprocess.run(
-                ["pdftotext", "-enc", "UTF-8", "-layout", LOCAL_PDF_PATH, txt_path],
-                capture_output=True, timeout=120
-            )
-            if result.returncode != 0:
-                print(f"     ✗  pdftotext 失敗：{result.stderr.decode('utf-8', 'replace')}")
-                return {}, None
-
-            with open(txt_path, "r", encoding="utf-8") as f:
-                text = f.read()
-
+        text = extract_pdf_text(LOCAL_PDF_PATH)
         print(f"     ℹ  提取文字 {len(text):,} 字元")
 
         chapters = parse_chapters(text)
@@ -325,8 +332,8 @@ def fetch_nhi_chapters():
 
     except (OSError, subprocess.SubprocessError) as e:
         # pdftotext 不存在（本機常見）、逾時、或檔案讀寫失敗皆屬預期範圍，
-        # 降級為無章節對照模式而非中止建置
-        print(f"     ⚠  PDF 解析失敗：{type(e).__name__}: {e}（將使用無對照模式）")
+        # 此處不中止；上一版有章節時由 main() 的章節數守門擋下
+        print(f"     ⚠  PDF 解析失敗：{type(e).__name__}: {e}")
         return {}, None
 
 
@@ -362,7 +369,8 @@ def parse_chapters(text: str) -> dict:
     for i, (start, num, title) in enumerate(matches):
         end = matches[i+1][0] if i+1 < len(matches) else len(text)
         content = text[start:end].strip()
-        content = re.sub(r'\s*\(\d+\.\d+\.\d+更新\)\s*\n', '\n', content)
+        # 章節剛好在頁尾結束時，次頁頁首會落在內文最末（後面沒有換行），同樣要剔除
+        content = re.sub(r'\s*\(\d+\.\d+\.\d+更新\)\s*(?:\n|\Z)', '\n', content).strip()
         content = re.sub(r'\n{3,}', '\n\n', content)
         chapters[num] = {
             'title': title[:150],
@@ -489,6 +497,28 @@ def check_record_drop(prev, total, nhi, max_ratio=MAX_RECORD_DROP_RATIO):
         if drop > max_ratio:
             problems.append(f"{label} {before:,} → {now:,}（降 {drop:.1%}，上限 {max_ratio:.0%}）")
     return problems
+
+
+def check_chapter_drop(before, now, max_ratio=MAX_CHAPTER_DROP_RATIO):
+    """章節數降幅超標時回傳描述，否則 None。before 為 None（首次建置、讀不到）不阻擋。"""
+    if not before or (before - now) / before <= max_ratio:
+        return None
+    return f"給付規定章節 {before:,} → {now:,}（降 {(before - now) / before:.1%}，上限 {max_ratio:.0%}）"
+
+
+def load_previous_chapters_total(path=OUTPUT_FILE):
+    """讀上一版 drugs_data.json 的 _meta.chaptersTotal。_meta 固定寫在檔頭，不必載入整份 20MB+。"""
+    try:
+        with open(path, encoding="utf-8") as f:
+            head = f.read(65536)
+        start = head.index('"_meta":') + len('"_meta":')
+        total = json.JSONDecoder().raw_decode(head[start:].lstrip())[0]["chaptersTotal"]
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        print(f"  ⚠  無法讀取上一版 {path} 的章節數（{type(e).__name__}），略過章節數守門")
+        return None
+    return total if isinstance(total, int) and not isinstance(total, bool) and total > 0 else None
 
 
 def load_previous_version(path=VERSION_FILE):
@@ -1161,12 +1191,20 @@ def main():
 
     prev_version = load_previous_version()
     drops = check_record_drop(prev_version, len(output), matched_nhi)
+    prev_chapters = load_previous_chapters_total()
+    # 章節歸零必為缺檔或解析失敗，不可能是真實刪減，ALLOW_RECORD_DROP 也不放行
+    if prev_chapters and not nhi_chapters:
+        sys.exit(f"⚠  給付規定章節 {prev_chapters:,} → 0，{LOCAL_PDF_PATH} 缺檔或解析失敗，"
+                 "中止以防止條文全文整批消失")
+    chapter_drop = check_chapter_drop(prev_chapters, len(nhi_chapters))
+    if chapter_drop:
+        drops.append(chapter_drop)
     if drops:
         if os.environ.get("ALLOW_RECORD_DROP") == "1":
             print(f"  ⚠  降幅超標但已以 ALLOW_RECORD_DROP=1 放行：{'；'.join(drops)}")
         else:
             sys.exit(f"⚠  與上一版相比降幅過大：{'；'.join(drops)}。上游資料可能被截斷，"
-                     f"中止以防止覆蓋正常資料；確認為真實註銷後以 ALLOW_RECORD_DROP=1 重跑")
+                     f"中止以防止覆蓋正常資料；確認為真實註銷或刪減後以 ALLOW_RECORD_DROP=1 重跑")
 
     # ── Step 4：輸出 ────────────────────────────────────────────
     # 建置時間戳刻意「不」寫入 drugs_data.json：它每次必然改變，會使
