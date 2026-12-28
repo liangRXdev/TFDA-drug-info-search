@@ -30,7 +30,7 @@
 
    **離線開啟頁面靠 `offlineFallback()`**：頁面網址是目錄（`…/TFDA-drug-info-search/`），預快取鍵卻是 `./index.html`，兩者不同；SW 每次改版會清掉舊快取，目錄網址的快取也一起消失。所以開啟頁面的請求找不到快取時，要改回預快取的 `index.html`（`tests/sw.spec.mjs` 釘住）。改 install 清單裡的 `index.html` 路徑時，要同步改這裡。
 
-2. **改 `index.html` 或 `app.js` → 升 `sw.js` 的 `STATIC_CACHE` 版本**（目前 `tfda-static-v14`）。三個 cache 各自獨立編號（static / data / fonts），只升動到的那個。
+2. **改 `index.html` 或 `app.js` → 升 `sw.js` 的 `STATIC_CACHE` 版本**（目前 `tfda-static-v15`）。三個 cache 各自獨立編號（static / data / fonts），只升動到的那個。
    **清舊快取只刪自家三個家族前綴**（`OWN_PREFIXES`）：`liangrxdev.github.io` 由所有專案頁共用 origin，Cache Storage 不依 SW scope 隔離，`!ALL_CACHES.includes(k)` 會刪光同網域其他工具的快取（2026-09-12 修正）。不要縮成 `'tfda-'`——TFDA-drug-id-quiz 的快取也以它開頭。
 
 3. **CSP 是 `<meta>` 標籤不是 `_headers`**。`script-src 'self'` 意味著**不能寫 inline `<script>` 或 inline event handler**（`onclick=` 等）——JS 一律進 `app.js`。這裡不需要算 hash（那是 pharmacy-portal 的做法）。
@@ -56,6 +56,7 @@
 - **給付規定 PDF 由 `update_nhi_rules.py` 自動更新**（issue #36，2026-12-27）：在同一個 job 的 `build_data.py` 之前執行（`GITHUB_TOKEN` 的 push 不觸發其他 workflow，不可拆開）。健保署**說明頁**有 Cloudflare 驗證（403），**固定附件網址**沒有；改版在同一網址換檔。**附件網址失效時回 302 轉首頁、不是 404**，所以 `allow_redirects=False` 不可拿掉。全部檢查通過才以 `os.replace` 換檔，其餘保留前版。同版但條文不同一律保留前版待覆核（官方曾同版換檔）；同版且章節內容相同視為無異動、不換檔。需覆核者由 workflow 最後一步標紅，暫時性網路失敗只警示
   - **復原**：網址失效 → 自[官方說明頁](https://www.nhi.gov.tw/ch/np-2508-1.html)取得新附件網址，改 `RULES_PDF_URL`；其他被擋情形 → 人工核對後以官方檔覆蓋 `nhi_payment_rules.pdf` 並 push（檔名固定，版本不靠檔名），下次比對為相同檔案即恢復正常。章節真的大量刪減時，另以 `allow_record_drop` 重跑
 - **章節數守門**（`MAX_CHAPTER_DROP_RATIO = 0.02`）：與上一版 `drugs_data.json` 檔頭的 `_meta.chaptersTotal` 比較，故 `_meta` 必須維持在檔頭（有 pytest 擋）。章節歸零一律中止，`ALLOW_RECORD_DROP` 也不放行
+- **章節內文上限 3,000 字**（`CHAPTER_CONTENT_LIMIT`，issue #37）：超過者帶 `truncated: true`，前端在該章顯示不完整警示；沒有標記的舊資料改以「字數恰為上限」判斷。不可直接拿掉上限：PDF 後半的附表會全被併入最後一章（15.2 達 20 萬字），須先切除附表
 - **給付規定版本日**取自每頁頁首「(115.10.22更新)」（`parse_rules_version`，與 `parse_chapters` 剔除頁首共用同一樣式），存 `_meta.nhiRulesVersion`（ISO）——它隨章節內容變，不是建置時間戳，所以不放 `data_version.json`。超過 `NHI_RULES_STALE_DAYS = 45` 天或抽不到版本 → 建置印 `::warning::` 並寫進 job summary，**只警示不中止**；前端在章節全文下方標示版本，過期／版本不明時改成警示樣式。`app.js` 有同名常數，有 pytest 擋
 
 改匹配或日期邏輯前**先看 `tests/` 釘住的行為**——那些測試就是規格。

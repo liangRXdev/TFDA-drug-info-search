@@ -6,9 +6,12 @@
   D5 — poppler-utils 未固定版本。釘死 apt 版本並不可靠（舊版會從 repo 移除
        導致 CI 直接壞掉），正解是用本檔的 fixture 測試偵測 pdftotext 輸出格式變動。
 """
+import re
+from pathlib import Path
+
 import pytest
 
-from build_data import parse_chapters, lookup_chapter
+from build_data import CHAPTER_CONTENT_LIMIT, parse_chapters, lookup_chapter
 
 
 SAMPLE = """2.6.1. 降血脂藥物
@@ -84,7 +87,31 @@ def test_title_is_truncated_to_150_chars():
 
 def test_content_is_truncated_to_3000_chars():
     text = "2.6.1. 標題\n" + "內" * 5000 + "\n"
-    assert len(parse_chapters(text)["2.6.1"]["content"]) == 3000
+    ch = parse_chapters(text)["2.6.1"]
+    assert len(ch["content"]) == CHAPTER_CONTENT_LIMIT == 3000
+    assert ch["truncated"] is True
+
+
+def test_content_exactly_at_limit_is_not_marked_truncated():
+    head = "2.6.1. 標題\n"
+    ch = parse_chapters(head + "內" * (CHAPTER_CONTENT_LIMIT - len(head)) + "\n")["2.6.1"]
+    assert len(ch["content"]) == CHAPTER_CONTENT_LIMIT
+    assert "truncated" not in ch
+
+
+def test_truncated_mark_reaches_items_including_parent_fallback():
+    """品項的 chapterDetails 由 lookup_chapter 產生；退回上層章節時標記也要跟著。"""
+    ch = parse_chapters("2.6. 上層\n" + "內" * 5000 + "\n2.7. 短章\n內容\n")
+    [direct], [parent], [short] = (lookup_chapter(n, ch) for n in ("2.6", "2.6.9", "2.7"))
+    assert direct["truncated"] is True
+    assert parent["matched"] == "2.6" and parent["truncated"] is True
+    assert "truncated" not in short
+
+
+def test_frontend_content_limit_in_sync():
+    src = (Path(__file__).resolve().parent.parent / "app.js").read_text(encoding="utf-8")
+    m = re.search(r"const CHAPTER_CONTENT_LIMIT = (\d+);", src)
+    assert m and int(m.group(1)) == CHAPTER_CONTENT_LIMIT
 
 
 def test_empty_input_returns_empty_dict():

@@ -74,6 +74,10 @@ MAX_RECORD_DROP_RATIO = 0.10
 # 少十幾章就代表解析出錯。update_nhi_rules.py 換檔前也用同一上限。
 MAX_CHAPTER_DROP_RATIO = 0.02
 
+# 每章內文的字數上限（issue #37）。超過者加 truncated 標記，前端據此警示內容不完整。
+# app.js 的 CHAPTER_CONTENT_LIMIT 須同值（有 pytest 擋）。
+CHAPTER_CONTENT_LIMIT = 3000
+
 RETRY_BASE_SEC = 5   # 下載重試的退避基數（指數成長：5、10、20…）
 
 # 健保署 API 偶發「未回應即斷線」（RemoteDisconnected；2026-08-30、10-11 兩次
@@ -327,6 +331,8 @@ def fetch_nhi_chapters():
 
         chapters = parse_chapters(text)
         print(f"     ✓  解析得 {len(chapters):,} 個章節")
+        truncated = sum(1 for c in chapters.values() if c.get("truncated"))
+        print(f"     ℹ  超過 {CHAPTER_CONTENT_LIMIT:,} 字而截斷：{truncated:,} 章")
         # 沒解析出任何章節時，版本日對使用者沒有意義（前端也不會顯示全文）
         return chapters, (parse_rules_version(text) if chapters else None)
 
@@ -374,8 +380,10 @@ def parse_chapters(text: str) -> dict:
         content = re.sub(r'\n{3,}', '\n\n', content)
         chapters[num] = {
             'title': title[:150],
-            'content': content[:3000],
+            'content': content[:CHAPTER_CONTENT_LIMIT],
         }
+        if len(content) > CHAPTER_CONTENT_LIMIT:
+            chapters[num]['truncated'] = True
     return chapters
 
 
