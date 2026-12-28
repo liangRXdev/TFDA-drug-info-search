@@ -30,7 +30,7 @@
 
    **離線開啟頁面靠 `offlineFallback()`**：頁面網址是目錄（`…/TFDA-drug-info-search/`），預快取鍵卻是 `./index.html`，兩者不同；SW 每次改版會清掉舊快取，目錄網址的快取也一起消失。所以開啟頁面的請求找不到快取時，要改回預快取的 `index.html`（`tests/sw.spec.mjs` 釘住）。改 install 清單裡的 `index.html` 路徑時，要同步改這裡。
 
-2. **改 `index.html` 或 `app.js` → 升 `sw.js` 的 `STATIC_CACHE` 版本**（目前 `tfda-static-v16`）。三個 cache 各自獨立編號（static / data / fonts），只升動到的那個。
+2. **改 `index.html` 或 `app.js` → 升 `sw.js` 的 `STATIC_CACHE` 版本**（目前 `tfda-static-v17`）。三個 cache 各自獨立編號（static / data / fonts），只升動到的那個。
    **清舊快取只刪自家三個家族前綴**（`OWN_PREFIXES`）：`liangrxdev.github.io` 由所有專案頁共用 origin，Cache Storage 不依 SW scope 隔離，`!ALL_CACHES.includes(k)` 會刪光同網域其他工具的快取（2026-09-12 修正）。不要縮成 `'tfda-'`——TFDA-drug-id-quiz 的快取也以它開頭。
 
 3. **CSP 是 `<meta>` 標籤不是 `_headers`**。`script-src 'self'` 意味著**不能寫 inline `<script>` 或 inline event handler**（`onclick=` 等）——JS 一律進 `app.js`。這裡不需要算 hash（那是 pharmacy-portal 的做法）。
@@ -57,6 +57,8 @@
   - **復原**：網址失效 → 自[官方說明頁](https://www.nhi.gov.tw/ch/np-2508-1.html)取得新附件網址，改 `RULES_PDF_URL`；其他被擋情形 → 人工核對後以官方檔覆蓋 `nhi_payment_rules.pdf` 並 push（檔名固定，版本不靠檔名），下次比對為相同檔案即恢復正常。章節真的大量刪減時，另以 `allow_record_drop` 重跑
 - **章節數守門**（`MAX_CHAPTER_DROP_RATIO = 0.02`）：與上一版 `drugs_data.json` 檔頭的 `_meta.chaptersTotal` 比較，故 `_meta` 必須維持在檔頭（有 pytest 擋）。章節歸零一律中止，`ALLOW_RECORD_DROP` 也不放行
 - **給付條文集中存放**（issue #37，2026-12-28）：全文在 `drugs_data.json` 頂層的 `chapters`（章號 → `title`／`content`／`table`），品項的 `chapterDetails` 只有 `chapter`／`matched`。**必須與 `data` 同檔**，拆檔會讓品項對到不同版本的條文。`app.js` 的 `resolveChapter()` 同時支援條文內嵌於品項的舊格式（SW 先回舊快取，改版後首次開啟必然遇到），不可移除
+  - **每個來源章號都留一筆查找結果**（issue #41）：原章 `{chapter}`／父章 `{chapter, matched}`／查無條文 `{chapter, missing: true}`。`missing` 只代表「章節庫正常、但沒有這章」；章節庫為空、引用對不到、漏記章號都是**資料異常**，建置中止（`check_chapter_records`、`referenced_chapters`），不可用 `missing` 蓋過去。前端同樣分 `absent`／`corrupt` 兩種警示；舊資料檔漏記的章號由 `chapterEntries()` 以 `nhiChapter` 補回
+  - **章節欄空白只能說「未列給付規定章節」**，不可寫成「無特殊限制」或用綠色提示——給付通則仍適用
   - 附表自行首「附表一」起切除；找不到附表起點或單章超過 `MAX_CHAPTER_CHARS`（6 萬字）→ 新 PDF 拒收、建置中止（`chapter_text_problems`，兩處共用）
   - 一行有三欄以上的章節標 `table`，前端警示欄位可能錯位；依空白間距推論，PDF 改版後看一眼建置輸出的章節清單
 - **給付規定版本日**取自每頁頁首「(115.10.22更新)」（`parse_rules_version`，與 `parse_chapters` 剔除頁首共用同一樣式），存 `_meta.nhiRulesVersion`（ISO）——它隨章節內容變，不是建置時間戳，所以不放 `data_version.json`。超過 `NHI_RULES_STALE_DAYS = 45` 天或抽不到版本 → 建置印 `::warning::` 並寫進 job summary，**只警示不中止**；前端在章節全文下方標示版本，過期／版本不明時改成警示樣式。`app.js` 有同名常數，有 pytest 擋

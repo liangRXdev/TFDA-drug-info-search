@@ -19,6 +19,7 @@ export const tick = (ms = 80) => new Promise(r => setTimeout(r, ms));
 /**
  * opts：
  *  drugs       合成藥品
+ *  chapters    條文庫（drugs_data.json 頂層 chapters；省略則如舊格式）
  *  idb         fake-idb 的 idb 物件（省略則無 IndexedDB）
  *  formulary   是否載入 formulary.js（預設 true）
  *  url         頁面網址（可帶 #q=）
@@ -35,7 +36,7 @@ export async function waitFor(cond, label, timeout = 5000) {
 }
 
 // settle：預設等啟動讀取（IndexedDB）結束、匯入控制項恢復可用；測「讀取中」的案例傳 false
-export async function makePage({ drugs = [], idb = null, formulary = true, url = BASE, data = 'ok', beforeInit, settle = true } = {}) {
+export async function makePage({ drugs = [], chapters, idb = null, formulary = true, url = BASE, data = 'ok', beforeInit, settle = true } = {}) {
   const errors = [];
   const consoleLines = [];
   const virtualConsole = new VirtualConsole();
@@ -58,7 +59,7 @@ export async function makePage({ drugs = [], idb = null, formulary = true, url =
         if (s.endsWith('drugs_data.json')) {
           await gate;
           if (data === 'fail') throw new TypeError('Failed to fetch');
-          return { ok: true, status: 200, json: async () => ({ _meta: { totalRecords: drugs.length }, data: structuredClone(drugs) }) };
+          return { ok: true, status: 200, json: async () => ({ _meta: { totalRecords: drugs.length }, chapters, data: structuredClone(drugs) }) };
         }
         if (s.endsWith('data_version.json')) return { ok: true, json: async () => ({}) };
         throw new Error('unexpected fetch ' + s);

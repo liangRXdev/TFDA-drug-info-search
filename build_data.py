@@ -573,16 +573,23 @@ def load_previous_version(path=VERSION_FILE):
     return data if isinstance(data, dict) else None
 
 
+def split_chapter_numbers(chapter_str) -> list:
+    """健保 CSV 的章節欄 → 不重複章號。app.js 的 splitChapterNumbers() 須同規則
+    （tests/fixtures/chapter_status.json 兩邊都跑）。"""
+    nums = (raw.strip().rstrip('.').strip() for raw in re.split(r'[,;，；]', chapter_str or ''))
+    return list(dict.fromkeys(n for n in nums if n))
+
+
 def lookup_chapter(chapter_str: str, chapters: dict) -> list:
-    if not chapter_str or not chapters:
+    """逐一回傳每個來源章號的查找結果，不略過任何一個（issue #41）：
+    原章命中 {chapter, …}／父章替代 {chapter, matched, …}／查無條文 {chapter, missing: True}。
+
+    章節庫為空代表 PDF 解析失敗，不是來源缺章，不可標成 missing，故回空清單。
+    """
+    if not chapters:
         return []
     result = []
-    seen = set()
-    for raw in re.split(r'[,;，；]', chapter_str):
-        num = raw.strip().rstrip('.').strip()
-        if not num or num in seen:
-            continue
-        seen.add(num)
+    for num in split_chapter_numbers(chapter_str):
         if num in chapters:
             result.append({'chapter': num, **chapters[num]})
             continue
@@ -593,18 +600,50 @@ def lookup_chapter(chapter_str: str, chapters: dict) -> list:
             if parent in chapters:
                 result.append({'chapter': num, 'matched': parent, **chapters[parent]})
                 break
+        else:
+            result.append({'chapter': num, 'missing': True})
     return result
 
 
 def chapter_refs(details):
     """lookup_chapter 的結果只留章號。條文集中存在輸出檔的 chapters，不隨品項重複（issue #37）。"""
-    return [{k: d[k] for k in ("chapter", "matched") if k in d} for d in details]
+    return [{k: d[k] for k in ("chapter", "matched", "missing") if k in d} for d in details]
 
 
 def referenced_chapters(items, chapters):
-    """取出品項實際引用的章節，依章號排序。引用不存在的章節時拋 KeyError——發生在寫檔之前。"""
-    nums = {r.get("matched") or r["chapter"] for it in items for r in it.get("chapterDetails") or []}
+    """取出品項實際引用的章節，依章號排序。引用不存在的章節時拋 KeyError——發生在寫檔之前。
+
+    只有明確標 missing（來源列了章號、給付規定全文卻沒有）的不算引用；其餘對不到就是資料異常。
+    """
+    nums = {r.get("matched") or r["chapter"] for it in items
+            for r in it.get("chapterDetails") or [] if not r.get("missing")}
     return {n: chapters[n] for n in sorted(nums, key=_chapter_key)}
+
+
+def check_chapter_records(items, chapters):
+    """每個來源章號都要有一筆查找結果，且 missing 只能用在章節庫確實沒有的章號（issue #41）。
+    不符即拋 ValueError：這是程式或資料異常，不可當成「來源缺章」發布。"""
+    if not chapters:
+        return      # 沒有章節庫可對照；曾有條文而歸零者，已由 main() 的章節數守門中止
+    for it in items:
+        details = it["chapterDetails"]
+        if [d["chapter"] for d in details] != split_chapter_numbers(it["nhiChapter"]):
+            raise ValueError(f"{it['licenseNumber']}：章節查找結果與來源章號 {it['nhiChapter']!r} 不一致")
+        for d in details:
+            if d.get("missing") and d["chapter"] in chapters:
+                raise ValueError(f"{it['licenseNumber']}：{d['chapter']} 章有條文卻標為查無條文")
+
+
+def report_missing_chapters(items):
+    """來源列了章號、但全文與父章都沒有的章節。只供觀測，前端會逐章警示。"""
+    affected = {}
+    for it in items:
+        for d in it["chapterDetails"]:
+            if d.get("missing"):
+                affected.setdefault(d["chapter"], set()).add(it["licenseNumber"])
+    licenses = set().union(*affected.values())
+    listing = "、".join(f"{n}（{len(v)}）" for n, v in sorted(affected.items())[:30])
+    print(f"  來源章號查無條文：{len(affected):,} 章，影響 {len(licenses):,} 個品項{'：' + listing if listing else ''}")
 
 
 # ── 許可證匹配核心 ──────────────────────────────────────────────
@@ -881,7 +920,7 @@ def price_is_malformed(s):
 
 #: NHI 欄位：缺任一即中止（2026-10-22 review M4）。偵測失敗時原本照常建置，後果各自靜默：
 #: 缺有效起訖日 → 所有歷史紀錄都判為現行有效（舊支付價復活）；缺章節 → 全部品項顯示
-#: 「無特殊給付限制」；缺支付價 → 全部品項比照 0 元剔除。
+#: 「未列給付規定章節」；缺支付價 → 全部品項比照 0 元剔除。
 REQUIRED_NHI_FIELDS = ("藥品代號", "有效起日", "有效迄日", "給付規定章節", "支付價")
 
 #: API 39／42 的必要欄位。缺了 pkg_dict／img_dict 為空，仿單與外觀圖連結整批消失（M2）。
@@ -1238,6 +1277,7 @@ def main():
     print(f"  健保代號類別不符（號碼相撞、已排除）：{kind_mismatch:,} 筆")
     print(f"  罕藥舊制 X 代號未驗證成分（另有新制代號、已排除）：{legacy_rare_dropped:,} 筆")
     report_multi_atc(output)
+    report_missing_chapters(output)
     print(f"  美國仿單參考（品項）：{', '.join(f'{k} {v:,}' for k, v in sorted(us_label_stats.items()))}")
 
     prev_version = load_previous_version()
@@ -1263,6 +1303,7 @@ def main():
     # 一個 20MB+ 的 commit。改寫入獨立的 VERSION_FILE，並只在資料真的
     # 變動時才一起 commit——如此「更新日期」也才真正代表資料更新時間。
     print(f"\n【Step 4】寫入 {OUTPUT_FILE}...")
+    check_chapter_records(output, nhi_chapters)
     chapters_out = referenced_chapters(output, nhi_chapters)
     with open(OUTPUT_FILE, "w", encoding="utf-8") as f:
         json.dump({

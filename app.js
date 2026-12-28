@@ -506,10 +506,10 @@ function buildAtcPanel(all) {
 
 // ── Card Builder ──────────────────────────────────────────────
 // inHouseByNhi：Map(健保代號 → [院內品項])，只含 K1；有值時加「院內代碼」欄（K2 不標任何列）
-function buildNhiCodesTable(matches, isGreen = false, inHouseByNhi = null) {
+function buildNhiCodesTable(matches, inHouseByNhi = null) {
     if (!matches || !matches.length) return '';
-    const borderColor = isGreen ? 'var(--green-border)' : 'var(--amber-border)';
-    const textColor   = isGreen ? 'var(--green-text)' : 'var(--amber-text)';
+    const borderColor = 'var(--amber-border)';
+    const textColor   = 'var(--amber-text)';
     const hasPrice = matches.some(m => m.price);
     const hasAtc   = matches.some(m => m.atcCode);
     const hasInHouse = !!(inHouseByNhi && inHouseByNhi.size);
@@ -678,50 +678,53 @@ function buildCard(drug, keyword = '') {
         ? `<span class="atc-badge" style="margin-left:.5rem;">${escapeHtml(drug.nhiAtcCode)}</span>`
         : '';
 
-    if (drug.nhiChapter || drug.nhiChapterLink || (drug.chapterDetails && drug.chapterDetails.length)) {
-        // 有特殊給付規定
-        const detailsHtml = (drug.chapterDetails || []).map(resolveChapter).map(d => `
+    const chapterLinks = (drug.nhiChapterLink || '')
+        .split(',').map(s => safeUrl(s.trim())).filter(Boolean);
+    const chapters = chapterEntries(drug);
+
+    if (chapters.length || chapterLinks.length) {
+        // 有列給付規定章節
+        const absent = chapters.filter(d => d.absent);
+        const shown = chapters.filter(d => !d.absent);
+        const detailsHtml = shown.map(d => `
             <details class="chapter-details" open>
                 <summary><strong>${escapeHtml(d.chapter)}</strong> ${escapeHtml(d.title || '')}</summary>
-                ${d.matched ? `<div class="info-content">⚠ 本站未解析到 ${escapeHtml(d.chapter)} 章節全文，以下為上層 ${escapeHtml(d.matched)} 的內容；請以章節 PDF 為準。</div>` : ''}
+                ${d.matched ? `<div class="info-content">⚠ 本站未解析到 ${escapeHtml(d.chapter)} 章節全文，以下為上層 ${escapeHtml(d.matched)} 的內容；請核對原文。${chapterSourceLink(d.chapter, chapterLinks)}</div>` : ''}
                 ${isChapterTruncated(d) ? `<div class="rules-version-note rules-version-stale">⚠ ${escapeHtml(d.matched || d.chapter)} 章內容不完整：後段條文未顯示，可能含給付條件、事前審查或用量限制，請查閱章節 PDF。</div>` : ''}
-                ${d.missing ? `<div class="rules-version-note rules-version-stale">⚠ 本站資料缺少此章條文，請查閱章節 PDF。</div>` : ''}
+                ${d.corrupt ? `<div class="rules-version-note rules-version-stale">⚠ 本站資料缺少此章條文（資料異常），請重新整理頁面；仍未顯示時請查閱健保署原文。${chapterSourceLink(d.matched || d.chapter, chapterLinks)}</div>` : ''}
                 ${d.table ? `<div class="rules-version-note rules-version-stale">⚠ 本章含多欄表格，欄位可能錯位，請以章節 PDF 為準。</div>` : ''}
                 <pre class="chapter-content">${escapeHtml(d.content || '')}</pre>
                 ${isLongChapter(d) ? '<button type="button" class="chapter-expand" aria-expanded="false">展開全文</button>' : ''}
             </details>
         `).join('');
 
-        const versionNote = (drug.chapterDetails && drug.chapterDetails.length)
+        const versionNote = shown.some(d => !d.corrupt)
             ? rulesVersionNote(drugsMeta.nhiRulesVersion) : '';
 
-        const chapterLinks = (drug.nhiChapterLink || '')
-            .split(',').map(s => safeUrl(s.trim())).filter(Boolean);
-        const chapterLinkBtns = chapterLinks.map((url, i) =>
+        const chapterLinkBtns = !chapterLinks.length ? RULES_PAGE_LINK : chapterLinks.map((url, i) =>
             `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" class="inline-link">📑 章節 PDF${chapterLinks.length > 1 ? ' '+(i+1) : ''}</a>`
         ).join(' ');
-        const chapterLine = drug.nhiChapter
-            ? `<div class="info-content">
-                 給付規定章節：<strong>${escapeHtml(drug.nhiChapter)}</strong>
+        const chapterLine = `<div class="info-content">
+                 給付規定章節：<strong>${escapeHtml(chapters.length ? drug.nhiChapter : '來源未列章號，請查閱原文')}</strong>
                  ${chapterLinkBtns}
-               </div>`
-            : '';
+               </div>`;
 
         nhiSection = `
             <div class="nhi-section">
                 <div class="info-label">💰 健保給付規定${atcBadge}</div>
                 ${chapterLine}
+                ${absentChaptersNote(absent, shown, chapterLinks)}
                 ${detailsHtml}
                 ${versionNote}
-                ${buildNhiCodesTable(matches, false, inHouse.inHouseByNhi)}
+                ${buildNhiCodesTable(matches, inHouse.inHouseByNhi)}
             </div>`;
     } else if (drug.isNhi && matches.length) {
-        // 健保品項但無特殊規定
+        // 章節欄空白不代表沒有給付條件：通則仍適用。只陳述來源未列章節，不推論限制有無（issue #41）
         nhiSection = `
-            <div class="nhi-section" style="background:var(--green-bg);border-color:var(--green-border);">
-                <div class="info-label" style="color:var(--green-text);">💚 健保品項（無特殊給付限制）${atcBadge}</div>
-                <div class="info-content" style="color:var(--green-text);">本藥品為健保給付品項，依一般慢性病用藥規範給付。</div>
-                ${buildNhiCodesTable(matches, true, inHouse.inHouseByNhi)}
+            <div class="nhi-section nhi-section-neutral">
+                <div class="info-label">💊 健保收載品項（未列給付規定章節）${atcBadge}</div>
+                <div class="info-content">仍須核對健保給付通則及相關申報條件。${RULES_PAGE_LINK}</div>
+                ${buildNhiCodesTable(matches, inHouse.inHouseByNhi)}
             </div>`;
     }
 
@@ -843,12 +846,58 @@ function rulesVersionNote(iso, now = new Date()) {
 // 把條文直接放在品項裡，且最多 3,000 字，沿用原樣並保留截斷警示。
 const LEGACY_CHAPTER_LIMIT = 3000;
 
+// 沒有條文有兩種，不可混為一談（issue #41）：
+//   absent  ＝建置時已知來源缺章（missing: true），或資料檔對該來源章號沒有任何紀錄
+//   corrupt ＝資料檔說有條文、實際卻對不到或是空的，屬資料異常
+// 兩者都要明講，不可顯示空白讓人以為沒有給付限制。
 function resolveChapter(d) {
-    if ('content' in d) return { ...d, legacy: true };
+    if (d.missing === true) return { chapter: d.chapter, absent: true };
+    const legacy = 'content' in d;
     const num = d.matched || d.chapter;
-    const ch = Object.hasOwn(drugChapters, num) ? drugChapters[num] : null;
-    // 查無條文時明講，不可顯示空白讓人以為沒有給付限制
-    return ch ? { ...ch, ...d } : { ...d, missing: true };
+    const ch = legacy ? d : (Object.hasOwn(drugChapters, num) ? drugChapters[num] : null);
+    const hasText = !!ch && typeof ch.content === 'string' && ch.content.trim() !== '';
+    return { ...ch, ...d, ...(legacy && { legacy }), ...(!hasText && { corrupt: true }) };
+}
+
+// 須與 build_data.py 的 split_chapter_numbers() 同規則（tests/fixtures/chapter_status.json 兩邊都跑）
+function splitChapterNumbers(raw) {
+    const nums = String(raw || '').split(/[,;，；]/).map(s => s.trim().replace(/\.+$/, '').trim());
+    return [...new Set(nums.filter(Boolean))];
+}
+
+// 依來源章號順序列出每章的狀態。舊資料檔（含 SW 快取）遇到查無條文的章號會直接略過，
+// 故以 nhiChapter 補回；資料檔有、來源欄沒有的章節也照樣顯示，不丟棄。
+function chapterEntries(drug) {
+    const details = drug.chapterDetails || [];
+    const byNum = new Map(details.map(d => [d.chapter, d]));
+    const nums = splitChapterNumbers(drug.nhiChapter);
+    return [
+        ...nums.map(n => byNum.get(n) || { chapter: n, missing: true }),
+        ...details.filter(d => !nums.includes(d.chapter)),
+    ].map(resolveChapter);
+}
+
+// 健保署完整給付規定（含通則）頁；寫死的官方網址，不是上游資料
+const RULES_PAGE_LINK = '<a href="https://www.nhi.gov.tw/ch/np-2508-1.html" target="_blank" rel="noopener noreferrer" class="inline-link">📑 健保署完整給付規定</a>';
+
+// 該章自己的 PDF。連結順序與章號順序不一定相同、數量也可能較少，故以檔名中的章號對應
+// （…?DurgFileName=10.8.1.1._20210604.pdf）；對不到就給完整規定頁，不拿別章的 PDF 充數。
+function chapterSourceLink(num, links) {
+    const url = links.find(u => {
+        const file = new URL(u).searchParams.get('DurgFileName') || '';
+        return file.split('_')[0].replace(/\.+$/, '') === num;
+    });
+    return url
+        ? `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" class="inline-link">📑 ${escapeHtml(num)} 章節 PDF</a>`
+        : RULES_PAGE_LINK;
+}
+
+function absentChaptersNote(absent, shown, links) {
+    if (!absent.length) return '';
+    const rows = absent.map(d =>
+        `<div>⚠ ${escapeHtml(d.chapter)} 章條文未能取得，請查閱健保署原文。${chapterSourceLink(d.chapter, links)}</div>`).join('');
+    const partial = shown.some(d => !d.corrupt) ? '<div>以下僅顯示部分條文。</div>' : '';
+    return `<div class="chapter-absent" role="note">${rows}${partial}</div>`;
 }
 
 // 只有舊格式會截斷；新格式恰好 3,000 字的章節是完整的。更早的資料沒有 truncated 標記，
