@@ -23,7 +23,7 @@ before(() => {
   // app.js 的頂層 let 在 eval 內自成範圍，外部賦值碰不到；附加 setter 供測試注入 _meta
   // const 同理不會掛上 window，故一併匯出上限天數
   win.eval(readFileSync(join(root, 'app.js'), 'utf-8') +
-    '\n;window.__setMeta = m => { drugsMeta = m; }; window.__STALE_DAYS = NHI_RULES_STALE_DAYS;');
+    '\n;window.__setMeta = m => { drugsMeta = m; }; window.__setChapters = c => { drugChapters = c; }; window.__STALE_DAYS = NHI_RULES_STALE_DAYS;');
   STALE = win.__STALE_DAYS;
 });
 
@@ -106,7 +106,7 @@ describe('buildCard 整合', () => {
   });
 });
 
-describe('章節內文截斷警示（issue #37）', () => {
+describe('舊格式資料的截斷警示（issue #37）', () => {
   const WARN = /章內容不完整/;
   const card = (...details) => {
     win.__setMeta({ nhiRulesVersion: daysAgo(10) });
@@ -145,5 +145,62 @@ describe('章節內文截斷警示（issue #37）', () => {
 
   test('章號經跳脫', () => {
     assert.doesNotMatch(card(ch({ chapter: '<img src=x>', truncated: true })), /<img src=x>/);
+  });
+});
+
+describe('條文集中存放的新格式（issue #37）', () => {
+  const card = (chapters, ...refs) => {
+    win.__setMeta({ nhiRulesVersion: daysAgo(10) });
+    win.__setChapters(chapters);
+    return win.buildCard({ ...chapterDrug, chapterDetails: refs });
+  };
+  const long = '內'.repeat(5000) + '(6)每日限處方1粒。';
+
+  test('依章號取出完整條文與標題，不誤報截斷', () => {
+    const html = card({ '9.43': { title: 'Lenalidomide', content: long } }, { chapter: '9.43' });
+    assert.match(html, /每日限處方1粒/);
+    assert.match(html, /<strong>9\.43<\/strong> Lenalidomide/);
+    assert.doesNotMatch(html, /內容不完整|多欄表格|缺少此章/);
+  });
+
+  test('恰為 3,000 字的完整章節不可誤報截斷', () => {
+    assert.doesNotMatch(card({ '9.43': { title: 't', content: '內'.repeat(3000) } }, { chapter: '9.43' }), /內容不完整/);
+  });
+
+  test('退回上層：顯示上層條文並標示原章號', () => {
+    const html = card({ '2.1.5': { title: 't', content: '上層條文' } }, { chapter: '2.1.5.2', matched: '2.1.5' });
+    assert.match(html, /<strong>2\.1\.5\.2<\/strong>/);
+    assert.match(html, /以下為上層 2\.1\.5 的內容[\s\S]*上層條文/);
+  });
+
+  for (const num of ['9.99', 'constructor', '__proto__']) {
+    test(`查無條文 → 明確警示，不顯示空白：${num}`, () => {
+      assert.match(card({}, { chapter: num }), /本站資料缺少此章條文/);
+    });
+  }
+
+  test('多欄表格警示在條文之前', () => {
+    const html = card({ '9.72': { title: 't', content: 'x', table: true } }, { chapter: '9.72' });
+    assert.ok(html.indexOf('多欄表格') > 0 && html.indexOf('多欄表格') < html.indexOf('chapter-content'));
+  });
+
+  test('條文與標題經跳脫', () => {
+    const evil = '<img src=x>';
+    assert.doesNotMatch(card({ '9.1': { title: evil, content: evil } }, { chapter: '9.1' }), /<img src=x>/);
+  });
+
+  test('長條文可展開與收合；短條文沒有按鈕', () => {
+    assert.doesNotMatch(card({ '9.1': { title: 't', content: '短' } }, { chapter: '9.1' }), /chapter-expand/);
+    const box = win.document.getElementById('resultsContainer');
+    box.innerHTML = card({ '9.43': { title: 't', content: long } }, { chapter: '9.43' });
+    const btn = box.querySelector('.chapter-expand'), pre = box.querySelector('.chapter-content');
+    win.Element.prototype.scrollIntoView = () => {};
+    btn.click();
+    assert.ok(pre.classList.contains('expanded'));
+    assert.equal(btn.getAttribute('aria-expanded'), 'true');
+    assert.equal(btn.textContent, '收合條文');
+    btn.click();
+    assert.ok(!pre.classList.contains('expanded'));
+    assert.equal(btn.textContent, '展開全文');
   });
 });

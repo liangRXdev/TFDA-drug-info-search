@@ -21,6 +21,7 @@ const scopeBtns        = document.querySelectorAll('.scope-btn');
 const suggestBox       = document.getElementById('suggestBox');
 
 let drugDatabase = [];
+let drugChapters = {};          // drugs_data.json 的 chapters：章號 → { title, content, table? }
 let drugsMeta    = {};          // drugs_data.json 的 _meta（含 usLabelRulesVersion）
 let versionInfo  = null;        // data_version.json（含 usLabelGeneratedAt）
 let currentFilter = 'nhi';      // 預設健保品項
@@ -69,6 +70,7 @@ async function initDatabase() {
 
         const meta = json._meta || {};
         drugsMeta = meta;
+        drugChapters = json.chapters || {};
         versionInfo = version;
         const total = (meta.totalRecords || drugDatabase.length).toLocaleString();
         const nhi   = (meta.nhiRecords || 0).toLocaleString();
@@ -678,12 +680,15 @@ function buildCard(drug, keyword = '') {
 
     if (drug.nhiChapter || drug.nhiChapterLink || (drug.chapterDetails && drug.chapterDetails.length)) {
         // 有特殊給付規定
-        const detailsHtml = (drug.chapterDetails || []).map(d => `
+        const detailsHtml = (drug.chapterDetails || []).map(resolveChapter).map(d => `
             <details class="chapter-details" open>
                 <summary><strong>${escapeHtml(d.chapter)}</strong> ${escapeHtml(d.title || '')}</summary>
                 ${d.matched ? `<div class="info-content">⚠ 本站未解析到 ${escapeHtml(d.chapter)} 章節全文，以下為上層 ${escapeHtml(d.matched)} 的內容；請以章節 PDF 為準。</div>` : ''}
                 ${isChapterTruncated(d) ? `<div class="rules-version-note rules-version-stale">⚠ ${escapeHtml(d.matched || d.chapter)} 章內容不完整：後段條文未顯示，可能含給付條件、事前審查或用量限制，請查閱章節 PDF。</div>` : ''}
+                ${d.missing ? `<div class="rules-version-note rules-version-stale">⚠ 本站資料缺少此章條文，請查閱章節 PDF。</div>` : ''}
+                ${d.table ? `<div class="rules-version-note rules-version-stale">⚠ 本章含多欄表格，欄位可能錯位，請以章節 PDF 為準。</div>` : ''}
                 <pre class="chapter-content">${escapeHtml(d.content || '')}</pre>
+                ${isLongChapter(d) ? '<button type="button" class="chapter-expand" aria-expanded="false">展開全文</button>' : ''}
             </details>
         `).join('');
 
@@ -780,6 +785,11 @@ resultsContainer.addEventListener('click', e => {
         copyNhiCode(copyBtn.dataset.code || '', copyBtn);
         return;
     }
+    const expandBtn = e.target.closest('.chapter-expand');
+    if (expandBtn) {
+        toggleChapter(expandBtn);
+        return;
+    }
     const atcRow = e.target.closest('.atc-row');
     if (atcRow) {
         // 再點一次已選的代碼 = 取消；「顯示全部」的 data-atc 為空字串
@@ -828,14 +838,38 @@ function rulesVersionNote(iso, now = new Date()) {
     return `<div class="rules-version-note">以上全文擷取自健保署完整給付規定 ${escapeHtml(info.roc)} 版；請以章節 PDF 為準。</div>`;
 }
 
-// ── 章節內文截斷警示（issue #37）──────────────────────────────
-// 須與 build_data.py 的 CHAPTER_CONTENT_LIMIT 同值（有 pytest 擋）。
-const CHAPTER_CONTENT_LIMIT = 3000;
+// ── 章節條文（issue #37）──────────────────────────────────────
+// 條文集中存在 drugChapters，品項只記章號。舊資料檔（SW 先回快取，改版後首次開啟必然遇到）
+// 把條文直接放在品項裡，且最多 3,000 字，沿用原樣並保留截斷警示。
+const LEGACY_CHAPTER_LIMIT = 3000;
 
-// 以建置時寫入的 truncated 為準。舊資料檔（含 SW 快取）沒有此標記，改看字數是否恰為上限；
-// 建置端以 Unicode 字元計數，故用展開運算而非 .length（後者以 UTF-16 單位計）。
+function resolveChapter(d) {
+    if ('content' in d) return { ...d, legacy: true };
+    const num = d.matched || d.chapter;
+    const ch = Object.hasOwn(drugChapters, num) ? drugChapters[num] : null;
+    // 查無條文時明講，不可顯示空白讓人以為沒有給付限制
+    return ch ? { ...ch, ...d } : { ...d, missing: true };
+}
+
+// 只有舊格式會截斷；新格式恰好 3,000 字的章節是完整的。更早的資料沒有 truncated 標記，
+// 改看字數是否恰為上限——建置端以 Unicode 字元計數，故用展開運算而非 .length。
 function isChapterTruncated(d) {
-    return d.truncated === true || [...String(d.content || '')].length === CHAPTER_CONTENT_LIMIT;
+    return !!d.legacy && (d.truncated === true || [...String(d.content || '')].length === LEGACY_CHAPTER_LIMIT);
+}
+
+// 條文框固定高度約 17 行，手機每行約 25 字；可能超出才提供展開鈕。
+// 卡片收合時量不到實際高度，故以字數與行數估計，寧可多顯示。
+function isLongChapter(d) {
+    const text = String(d.content || '');
+    return text.length > 400 || text.split('\n').length > 15;
+}
+
+function toggleChapter(btn) {
+    const expanded = btn.previousElementSibling.classList.toggle('expanded');
+    btn.setAttribute('aria-expanded', String(expanded));
+    btn.textContent = expanded ? '收合條文' : '展開全文';
+    // 收合長條文後，畫面會停在很下方的內容；捲回條文開頭
+    if (!expanded) btn.closest('.chapter-details').scrollIntoView({ block: 'nearest' });
 }
 
 function toggleCard(headerEl) {

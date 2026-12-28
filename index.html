@@ -432,6 +432,13 @@ footer a { color:var(--primary-blue); text-decoration:none; }
     max-height:400px; overflow-y:auto; margin:0;
     padding:.5rem 0;
 }
+.chapter-content.expanded { max-height:none; }
+.chapter-expand {
+    display:block; width:100%; min-height:44px; margin-top:.25rem;
+    font:inherit; font-size:.825rem; font-weight:700; cursor:pointer;
+    color:var(--amber-text); background:var(--bg-white);
+    border:1px solid var(--amber-border); border-radius:6px;
+}
 
 /* 給付規定全文的版本標示；過期時改白底粗體，與琥珀色區塊本身區隔 */
 .rules-version-note { font-size:.8rem; color:var(--amber-text); margin:.25rem 0 .5rem; }

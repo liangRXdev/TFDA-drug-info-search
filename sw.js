@@ -1,4 +1,4 @@
-const STATIC_CACHE = 'tfda-static-v15';   // index.html／app.js 有異動時須同步提升（見 README）
+const STATIC_CACHE = 'tfda-static-v16';   // index.html／app.js 有異動時須同步提升（見 README）
 const DATA_CACHE   = 'tfda-data-v2';
 const FONT_CACHE   = 'tfda-fonts-v2';
 const ALL_CACHES   = [STATIC_CACHE, DATA_CACHE, FONT_CACHE];
@@ -248,7 +248,7 @@ self.addEventListener('fetch', event => {
   }
 
   // 資料檔（drugs_data.json、us_label_data.json）：stale-while-revalidate
-  // 資料由 GitHub Actions 每週更新一次，但壓縮後仍有 ~8.3MB。改為先回快取
+  // 資料由 GitHub Actions 每週更新一次，但壓縮後仍有 ~5MB。改為先回快取
   // 讓畫面立即可用，再於背景以條件請求（If-None-Match）確認是否有新版：
   // 未更新時只花一個 304（約數百 bytes），毋須重抓整包。
   // 須限定同源與 GET：原本只比對 pathname，任何跨來源的同名資源都會套用
