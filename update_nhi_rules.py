@@ -99,8 +99,9 @@ def inspect(path):
         text = bd.extract_pdf_text(path)
     except (OSError, subprocess.SubprocessError) as e:
         raise RulesError(f"pdftotext 無法解析 {os.path.basename(path)}：{type(e).__name__}: {e}") from e
+    chapters = bd.parse_chapters(text)
     return {"version": bd.parse_rules_version(text), "pages": text.count("\f"),
-            "chapters": bd.parse_chapters(text)}
+            "chapters": chapters, "problems": bd.chapter_text_problems(text, chapters)}
 
 
 def _squash(s):
@@ -131,6 +132,8 @@ def validate(new, today):
     if new["pages"] < MIN_PAGES or len(new["chapters"]) < MIN_CHAPTERS:
         raise RulesError(f"新檔內容過少：{new['pages']} 頁（下限 {MIN_PAGES}）、"
                          f"{len(new['chapters'])} 章（下限 {MIN_CHAPTERS}）")
+    if new["problems"]:
+        raise RulesError(f"新檔章節解析異常：{'；'.join(new['problems'])}")
 
 
 def compare(old, new):

@@ -6,12 +6,10 @@
   D5 — poppler-utils 未固定版本。釘死 apt 版本並不可靠（舊版會從 repo 移除
        導致 CI 直接壞掉），正解是用本檔的 fixture 測試偵測 pdftotext 輸出格式變動。
 """
-import re
-from pathlib import Path
-
 import pytest
 
-from build_data import CHAPTER_CONTENT_LIMIT, parse_chapters, lookup_chapter
+from build_data import (MAX_CHAPTER_CHARS, chapter_refs, chapter_text_problems, lookup_chapter,
+                        parse_chapters, referenced_chapters)
 
 
 SAMPLE = """2.6.1. 降血脂藥物
@@ -85,33 +83,83 @@ def test_title_is_truncated_to_150_chars():
     assert len(parse_chapters(text)["2.6.1"]["title"]) == 150
 
 
-def test_content_is_truncated_to_3000_chars():
-    text = "2.6.1. 標題\n" + "內" * 5000 + "\n"
-    ch = parse_chapters(text)["2.6.1"]
-    assert len(ch["content"]) == CHAPTER_CONTENT_LIMIT == 3000
-    assert ch["truncated"] is True
-
-
-def test_content_exactly_at_limit_is_not_marked_truncated():
-    head = "2.6.1. 標題\n"
-    ch = parse_chapters(head + "內" * (CHAPTER_CONTENT_LIMIT - len(head)) + "\n")["2.6.1"]
-    assert len(ch["content"]) == CHAPTER_CONTENT_LIMIT
+def test_long_content_is_kept_in_full():
+    """issue #37：原本截為 3,000 字，9.43 的事前審查與每日限量因此看不到。"""
+    ch = parse_chapters("2.6.1. 標題\n" + "內" * 5000 + "\n(6)每日限處方1粒。\n")["2.6.1"]
+    assert ch["content"].endswith("(6)每日限處方1粒。") and len(ch["content"]) > 5000
     assert "truncated" not in ch
 
 
-def test_truncated_mark_reaches_items_including_parent_fallback():
-    """品項的 chapterDetails 由 lookup_chapter 產生；退回上層章節時標記也要跟著。"""
-    ch = parse_chapters("2.6. 上層\n" + "內" * 5000 + "\n2.7. 短章\n內容\n")
-    [direct], [parent], [short] = (lookup_chapter(n, ch) for n in ("2.6", "2.6.9", "2.7"))
-    assert direct["truncated"] is True
-    assert parent["matched"] == "2.6" and parent["truncated"] is True
-    assert "truncated" not in short
+# ── 附表切除（issue #37）───────────────────────────────────────
+APPENDIX = """15.1. 甲藥
+ ◎附表一之說明見後
+依附表一所列辦理。
+15.2. 乙藥
+乙藥規定。
+\f          (115.12.23更新)
+
+附表一 全民健康保險醫療常用第一線抗微生物製劑品名表
+3.4. 附表內的編號
+\f附表二-A 申報表
+"""
 
 
-def test_frontend_content_limit_in_sync():
-    src = (Path(__file__).resolve().parent.parent / "app.js").read_text(encoding="utf-8")
-    m = re.search(r"const CHAPTER_CONTENT_LIMIT = (\d+);", src)
-    assert m and int(m.group(1)) == CHAPTER_CONTENT_LIMIT
+def test_appendix_is_cut_from_last_chapter():
+    ch = parse_chapters(APPENDIX)
+    assert set(ch) == {"15.1", "15.2"}, "附表內的編號不可成為章節"
+    assert ch["15.2"]["content"] == "15.2. 乙藥\n乙藥規定。"
+    assert "依附表一所列辦理" in ch["15.1"]["content"], "內文提到附表不是切點"
+
+
+@pytest.mark.parametrize("line", ["附表一：品名表", "   附表一全民健康保險品名表"])
+def test_appendix_heading_variants(line):
+    assert parse_chapters(f"15.2. 乙藥\n規定。\n{line}\n內容\n")["15.2"]["content"].endswith("規定。")
+
+
+def test_chapter_text_problems():
+    assert chapter_text_problems(APPENDIX, parse_chapters(APPENDIX)) == []
+    text = "15.2. 乙藥\n" + "內" * MAX_CHAPTER_CHARS
+    [no_appendix, too_long] = chapter_text_problems(text, parse_chapters(text))
+    assert "附表一" in no_appendix and "15.2" in too_long
+
+
+# ── 混入章節末尾的下一節標題 ────────────────────────────────────
+@pytest.mark.parametrize("heading", [
+    "            第7節 腸胃藥物 Gastrointestinal drugs",
+    "   第9節抗癌瘤藥物 Antineoplastics drugs",
+    "   第5節 激素及影響內分泌機轉藥物\n      Hormones & drugs affecting hormonal mechanism",
+])
+def test_trailing_section_heading_is_removed(heading):
+    ch = parse_chapters(f"6.2.11. 甲\n規定甲。\n{heading}\n7.1. 乙\n規定乙。\n")
+    assert ch["6.2.11"]["content"] == "6.2.11. 甲\n規定甲。"
+
+
+@pytest.mark.parametrize("tail", ["第8節規定辦理。", "第7節 腸胃藥物\n(1)限用於下列情形"])
+def test_section_mention_in_body_is_kept(tail):
+    assert parse_chapters(f"6.2.11. 甲\n依\n{tail}\n")["6.2.11"]["content"].endswith(tail)
+
+
+# ── 多欄表格標記 ────────────────────────────────────────────────
+def test_multi_column_table_is_flagged():
+    ch = parse_chapters("9.72. 甲\n     給付範圍        ribociclib   palbociclib\n"
+                        "9.73. 乙\n     限用於成人。\n   (1)條件      (112/1/1)\n")
+    assert ch["9.72"]["table"] is True
+    assert "table" not in ch["9.73"], "縮排或行尾日期不是表格"
+
+
+# ── 輸出格式：條文集中、品項只留章號 ────────────────────────────
+def test_chapter_refs_and_referenced_chapters():
+    chapters = {n: {"title": n, "content": n} for n in ("2.6", "10.1", "9.9", "3.1")}
+    items = [{"chapterDetails": chapter_refs(lookup_chapter("10.1,2.6.9", chapters))},
+             {"chapterDetails": chapter_refs(lookup_chapter("9.9", chapters))},
+             {"chapterDetails": []}]
+    assert items[0]["chapterDetails"] == [{"chapter": "10.1"}, {"chapter": "2.6.9", "matched": "2.6"}]
+    assert list(referenced_chapters(items, chapters)) == ["2.6", "9.9", "10.1"]     # 只含被引用者、依章號
+
+
+def test_dangling_chapter_reference_raises():
+    with pytest.raises(KeyError):
+        referenced_chapters([{"chapterDetails": [{"chapter": "9.9"}]}], {})
 
 
 def test_empty_input_returns_empty_dict():

@@ -16,7 +16,7 @@ TODAY = date(2026, 12, 27)
 HEAD, TAIL = b"%PDF-1.7\n", b"\n%%EOF\n"
 
 
-def pdf(version="115.11.23", n=600, pages=430, edits=None, drop=(), extra=()):
+def pdf(version="115.11.23", n=600, pages=430, edits=None, drop=(), extra=(), appendix=True):
     """合成一份「PDF」：每頁頁首帶版本日，共 n 章（1.1～1.60、2.1～…每首碼 60 章）。"""
     edits = edits or {}
     nums = [f"{i // 60 + 1}.{i % 60 + 1}" for i in range(n)]
@@ -25,6 +25,8 @@ def pdf(version="115.11.23", n=600, pages=430, edits=None, drop=(), extra=()):
     header = f"({version}更新)\n" if version else "\n"
     per = max(1, -(-len(lines) // pages))
     body = [header + "".join(lines[i * per:(i + 1) * per]) for i in range(pages)]
+    if appendix:
+        body[-1] += "附表一 品名表\n3.99. 附表內的編號\n"
     return HEAD + "\f".join([*body, ""]).encode() + TAIL
 
 
@@ -150,6 +152,10 @@ def test_bad_source_needs_review(env, resp, reason):
     (pdf("116.12.23"), "疑為誤植"),
     (pdf("115.12.23", n=400), "內容過少"),
     (pdf("115.12.23", pages=299), "內容過少"),
+    (pdf("115.12.23", appendix=False), "找不到「附表一」"),
+    (pdf("115.12.23", edits={"2.3": "內" * 60_001}), "單章超過 60,000 字：2.3"),
+    # 只改到 3,000 字以後：截斷時期比對不到（issue #37）
+    (pdf(edits={"2.3": "內" * 4000 + "限用於適應症。"}), "條文不同：異動 1 章（2.3）"),
     (pdf("115.12.23", pages=380), "頁數明顯減少"),
     # 少 13 章（>2%）但同時新增 13 章：淨差為 0 仍須擋下
     (pdf("115.12.23", drop=[f"3.{i}" for i in range(1, 14)], extra=[f"11.{i}" for i in range(1, 14)]),

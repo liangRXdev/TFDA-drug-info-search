@@ -74,9 +74,9 @@ MAX_RECORD_DROP_RATIO = 0.10
 # 少十幾章就代表解析出錯。update_nhi_rules.py 換檔前也用同一上限。
 MAX_CHAPTER_DROP_RATIO = 0.02
 
-# 每章內文的字數上限（issue #37）。超過者加 truncated 標記，前端據此警示內容不完整。
-# app.js 的 CHAPTER_CONTENT_LIMIT 須同值（有 pytest 擋）。
-CHAPTER_CONTENT_LIMIT = 3000
+# 單章字數的合理上限（issue #37）。不是截斷：超過代表附表或其他內容被併入該章，視為解析異常。
+# 115.9.22～12.23 四版最長者為 9.69（約 3 萬字）；附表未切除時 15.2 達 20 萬字。
+MAX_CHAPTER_CHARS = 60_000
 
 RETRY_BASE_SEC = 5   # 下載重試的退避基數（指數成長：5、10、20…）
 
@@ -331,8 +331,13 @@ def fetch_nhi_chapters():
 
         chapters = parse_chapters(text)
         print(f"     ✓  解析得 {len(chapters):,} 個章節")
-        truncated = sum(1 for c in chapters.values() if c.get("truncated"))
-        print(f"     ℹ  超過 {CHAPTER_CONTENT_LIMIT:,} 字而截斷：{truncated:,} 章")
+        tables = [n for n, c in chapters.items() if c.get("table")]
+        print(f"     ℹ  含多欄表格（前端警示欄位可能錯位）：{len(tables)} 章（{'、'.join(tables)}）")
+        problems = chapter_text_problems(text, chapters)
+        if problems:
+            # 回空由 main() 的章節數守門中止，不發布混入附表的條文
+            print(f"     ✗  章節解析異常：{'；'.join(problems)}")
+            return {}, None
         # 沒解析出任何章節時，版本日對使用者沒有意義（前端也不會顯示全文）
         return chapters, (parse_rules_version(text) if chapters else None)
 
@@ -343,7 +348,33 @@ def fetch_nhi_chapters():
         return {}, None
 
 
+# 附表接在最後一章之後，自「附表一」起整份 PDF 後半都是申請表（issue #37）。內文提到附表時
+# 前面有「◎」或其他文字，不會在行首。萬一日後內文換行恰以「附表一」開頭而切太早，
+# 會少掉大量章節，由章節數檢查擋下。
+APPENDIX_START_RE = re.compile(r'^[ \t]*附表一(?!之)', re.MULTILINE)
+# 每節最後一章的內文末尾會帶到下一節標題，如「第7節 腸胃藥物 Gastrointestinal drugs」；
+# 英文名可能另起一行。限定在內文最末且不含句號，避免誤刪條文。
+TRAILING_SECTION_RE = re.compile(r'\n[ \t]*第[ \t]*\d{1,2}[ \t]*節[^\n。；]*(?:\n[ \t]*[A-Za-z][A-Za-z &,\-]*)?\Z')
+# 一行內有兩處以上的寬空白＝至少三欄。欄位抽成純文字後會錯位，前端須警示
+TABLE_ROW_RE = re.compile(r'\S {3,}\S.*?\S {3,}\S')
+
+
+def chapter_text_problems(text, chapters):
+    """解析結果是否混入附表。回傳問題描述清單；update_nhi_rules.py 換檔前也用同一檢查。"""
+    problems = []
+    if not APPENDIX_START_RE.search(text):
+        problems.append("找不到「附表一」，無法切除附表")
+    long = [f"{n}（{len(c['content']):,} 字）" for n, c in chapters.items()
+            if len(c["content"]) > MAX_CHAPTER_CHARS]
+    if long:
+        problems.append(f"單章超過 {MAX_CHAPTER_CHARS:,} 字：{'、'.join(long)}")
+    return problems
+
+
 def parse_chapters(text: str) -> dict:
+    appendix = APPENDIX_START_RE.search(text)
+    if appendix:
+        text = text[:appendix.start()]
     text = re.sub(r'\n\s*\f\s*', '\n', text)
     text = re.sub(r'\n\s*\d{1,4}\s*\n', '\n', text)
 
@@ -377,13 +408,14 @@ def parse_chapters(text: str) -> dict:
         content = text[start:end].strip()
         # 章節剛好在頁尾結束時，次頁頁首會落在內文最末（後面沒有換行），同樣要剔除
         content = re.sub(r'\s*\(\d+\.\d+\.\d+更新\)\s*(?:\n|\Z)', '\n', content).strip()
+        content = TRAILING_SECTION_RE.sub('', content).strip()
         content = re.sub(r'\n{3,}', '\n\n', content)
         chapters[num] = {
             'title': title[:150],
-            'content': content[:CHAPTER_CONTENT_LIMIT],
+            'content': content,
         }
-        if len(content) > CHAPTER_CONTENT_LIMIT:
-            chapters[num]['truncated'] = True
+        if TABLE_ROW_RE.search(content):
+            chapters[num]['table'] = True
     return chapters
 
 
@@ -562,6 +594,17 @@ def lookup_chapter(chapter_str: str, chapters: dict) -> list:
                 result.append({'chapter': num, 'matched': parent, **chapters[parent]})
                 break
     return result
+
+
+def chapter_refs(details):
+    """lookup_chapter 的結果只留章號。條文集中存在輸出檔的 chapters，不隨品項重複（issue #37）。"""
+    return [{k: d[k] for k in ("chapter", "matched") if k in d} for d in details]
+
+
+def referenced_chapters(items, chapters):
+    """取出品項實際引用的章節，依章號排序。引用不存在的章節時拋 KeyError——發生在寫檔之前。"""
+    nums = {r.get("matched") or r["chapter"] for it in items for r in it.get("chapterDetails") or []}
+    return {n: chapters[n] for n in sorted(nums, key=_chapter_key)}
 
 
 # ── 許可證匹配核心 ──────────────────────────────────────────────
@@ -1175,7 +1218,7 @@ def main():
             "nhiAtcCode":       nhi_primary.get("atcCode", ""),
             "nhiPrimaryCode":   nhi_primary.get("code", ""),   # 頂層摘要的來源代號，供 UI 標示出處
             "nhiMatches":       nhi_matches,     # 所有匹配的 NHI 品項（含代號、品名、規格、支付價、ATC）
-            "chapterDetails":   chapter_details,
+            "chapterDetails":   chapter_refs(chapter_details),
             "isRawMaterial":    is_raw,
             "isNhi":            is_nhi,
             **us_label_field,
@@ -1220,6 +1263,7 @@ def main():
     # 一個 20MB+ 的 commit。改寫入獨立的 VERSION_FILE，並只在資料真的
     # 變動時才一起 commit——如此「更新日期」也才真正代表資料更新時間。
     print(f"\n【Step 4】寫入 {OUTPUT_FILE}...")
+    chapters_out = referenced_chapters(output, nhi_chapters)
     with open(OUTPUT_FILE, "w", encoding="utf-8") as f:
         json.dump({
             "_meta": {
@@ -1237,6 +1281,9 @@ def main():
                 "usLabelRulesVersion": US_LABEL_RULES_VERSION,
                 "usLabelItems":   us_label_stats,
             },
+            # 條文全文集中一份，品項的 chapterDetails 只存章號。須與 data 同檔，
+            # 否則兩檔各自更新時，品項可能對到不同版本的條文
+            "chapters": chapters_out,
             "data": output,
         }, f, ensure_ascii=False, separators=(",", ":"))
     print(f"  ✓  完成（{os.path.getsize(OUTPUT_FILE)/1e6:.2f} MB）")

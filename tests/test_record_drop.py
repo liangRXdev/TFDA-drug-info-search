@@ -187,3 +187,24 @@ def test_main_chapter_drop_blocked_then_allowed(build, monkeypatch):
     monkeypatch.setenv("ALLOW_RECORD_DROP", "1")
     bd.main()
     assert bd.load_previous_chapters_total() == 600
+
+
+def test_main_writes_chapters_once_and_items_only_reference_them(build, monkeypatch):
+    """issue #37：條文集中存放；_meta 仍在檔頭，供章節數守門讀取。"""
+    ch = {"1.1": {"title": "t", "content": "內" * 5000}, "1.2": {"title": "未被引用", "content": "c"}}
+    monkeypatch.setattr(bd, "fetch_nhi_chapters", lambda: (ch, None))
+    bd.main()
+    out = json.loads((build / bd.OUTPUT_FILE).read_text(encoding="utf-8"))
+    assert out["data"][0]["chapterDetails"] == [{"chapter": "1.1"}]
+    assert out["chapters"] == {"1.1": ch["1.1"]}
+    assert bd.load_previous_chapters_total() == 2
+
+
+def test_parse_anomaly_returns_empty_so_main_aborts(tmp_path, monkeypatch, capsys):
+    """找不到附表起點時不可發布混入附表的條文：回空，交由章節數守門中止。"""
+    pdf = tmp_path / "r.pdf"
+    pdf.write_bytes(b"x")
+    monkeypatch.setattr(bd, "LOCAL_PDF_PATH", str(pdf))
+    monkeypatch.setattr(bd, "extract_pdf_text", lambda p: "(115.12.23更新)\n2.6.1. 甲\n內容\n")
+    assert bd.fetch_nhi_chapters() == ({}, None)
+    assert "找不到「附表一」" in capsys.readouterr().out
