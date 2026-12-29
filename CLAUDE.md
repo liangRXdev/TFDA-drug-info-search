@@ -30,7 +30,7 @@
 
    **離線開啟頁面靠 `offlineFallback()`**：頁面網址是目錄（`…/TFDA-drug-info-search/`），預快取鍵卻是 `./index.html`，兩者不同；SW 每次改版會清掉舊快取，目錄網址的快取也一起消失。所以開啟頁面的請求找不到快取時，要改回預快取的 `index.html`（`tests/sw.spec.mjs` 釘住）。改 install 清單裡的 `index.html` 路徑時，要同步改這裡。
 
-2. **改 `index.html` 或 `app.js` → 升 `sw.js` 的 `STATIC_CACHE` 版本**（目前 `tfda-static-v18`）。三個 cache 各自獨立編號（static / data / fonts），只升動到的那個。
+2. **改 `index.html` 或 `app.js` → 升 `sw.js` 的 `STATIC_CACHE` 版本**（目前 `tfda-static-v19`）。三個 cache 各自獨立編號（static / data / fonts），只升動到的那個。
    **清舊快取只刪自家三個家族前綴**（`OWN_PREFIXES`）：`liangrxdev.github.io` 由所有專案頁共用 origin，Cache Storage 不依 SW scope 隔離，`!ALL_CACHES.includes(k)` 會刪光同網域其他工具的快取（2026-09-12 修正）。不要縮成 `'tfda-'`——TFDA-drug-id-quiz 的快取也以它開頭。
 
 3. **CSP 是 `<meta>` 標籤不是 `_headers`**。`script-src 'self'` 意味著**不能寫 inline `<script>` 或 inline event handler**（`onclick=` 等）——JS 一律進 `app.js`。這裡不需要算 hash（那是 pharmacy-portal 的做法）。
@@ -78,6 +78,15 @@
 - **「失敗＝上一版位元不變」有兩層**：`build_us_label.py` 先寫暫存檔、全部成功才替換；workflow 在仿單步驟非 success 時還原檔案（`tests/test_workflow.py` 釘住順序）。不要拿掉任一層
 - Section 8 子段擷取：起點只看緊鄰前文（仿單原文常漏打右括號），終點從起點算括號深度。改規則後用真實 bulk 重跑，比對前後差異
 - `us_label_data.json` 不含時間戳（否則每次建置都變、「無變動不 commit」失效）；建置時間記在 `data_version.json` 的 `usLabelGeneratedAt`
+
+## 台灣仿單重點（GetDrugDoc；`docs/plan-tw-label.md`）
+
+**目前停用**：`app.js` 的 `TW_LABEL_API` 為空字串時整塊不出現（localhost 例外，供 `node worker/dev.mjs` 驗收）。取得食藥署授權確認前不可填值、不可部署 Worker；上線步驟見規格 §4。
+
+- **寧可不顯示**：看不懂的結構一律回狀態碼、改連官方仿單。不要為了「多顯示一點」放寬 `worker/src/richtext.js` 或前端 `TW_NODE_PARENTS`
+- 節點樹契約兩處同步：`worker/src/richtext.js` 產生、`app.js` 的 `twAppend()` 驗證並建立 DOM。仿單文字不可經 `innerHTML`
+- 小節沒有內文時，標題本身可能就是仿單文字；只有 `TEMPLATE_TITLES` 三個固定標題可標「未填載」
+- 時效以 Worker 回傳的 `ttl`（剩餘秒數）為準，不用使用者電腦的時鐘
 
 ## 測試與 CI
 

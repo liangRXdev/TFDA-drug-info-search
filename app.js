@@ -757,6 +757,7 @@ function buildCard(drug, keyword = '') {
         </div>
 
         ${nhiSection}
+        ${buildTwLabelSection(drug)}
         ${buildUsLabelSection(drug)}
         ${imageSection}
 
@@ -798,6 +799,13 @@ resultsContainer.addEventListener('click', e => {
         const code = atcRow.dataset.atc || null;
         atcGroup = code === atcGroup ? null : code;
         renderResults();
+        return;
+    }
+    const twBox = e.target.closest('.tw-label');
+    if (twBox) {
+        const jump = e.target.closest('.tw-label-jump');
+        if (jump) twBox.querySelector(`[data-tw-section="${jump.dataset.twJump}"]`).scrollIntoView({ block: 'start' });
+        else if (e.target.closest('.tw-label-summary, .tw-label-retry')) loadTwLabelInto(twBox);
         return;
     }
     const usSummary = e.target.closest('.us-label-summary');
@@ -1050,6 +1058,258 @@ function priceHistoryUrl(code) {
     const c = String(code || '').trim();
     if (!NHI_CODE_RE.test(c)) return '';
     return `${PRICE_HISTORY_BASE}?code=${encodeURIComponent(c.toUpperCase())}`;
+}
+
+// ── 台灣仿單重點（食藥署 GetDrugDoc；docs/plan-tw-label.md）──────────────
+// 展開時才經 Worker 代查單筆。原則「寧可不顯示」：逾時、格式不符、含圖片、過長一律改連官方仿單，
+// 三節各自判斷。內容只以 createElement 建立白名單標籤，仿單文字不經 innerHTML。
+// 空字串＝停用（整塊不出現）。取得食藥署授權確認前維持停用；本機開發由 worker/dev.mjs 同源代理。
+const TW_LABEL_API = '';
+const TW_LABEL_DEV_API = '/__tw_label';
+const TW_LABEL_TIMEOUT_MS = 25000;
+// 證別代碼：食藥署《藥品電子仿單交換格式》附錄一。未列者不發查詢
+const TW_LICENSE_CODES = {
+    '衛署藥製': '01', '衛署藥輸': '02', '衛署成製': '03', '衛署菌疫製': '09', '衛署菌疫輸': '10',
+    '內衛藥製': '12', '內衛藥輸': '13', '內衛成製': '14', '內衛菌疫製': '15', '內衛菌疫輸': '16',
+    '衛署成輸': '19', '衛署罕藥輸': '20', '衛署罕藥製': '21', '衛署罕菌疫輸': '22', '衛署罕菌疫製': '23',
+    '衛署藥陸輸': '41',
+    '衛部藥製': '51', '衛部藥輸': '52', '衛部成製': '53', '衛部菌疫製': '59', '衛部菌疫輸': '60',
+    '衛部成輸': '69', '衛部罕藥輸': '70', '衛部罕藥製': '71', '衛部罕菌疫輸': '72', '衛部罕菌疫製': '73',
+    '衛部藥陸輸': '91',
+};
+
+function twLabelApi() {
+    return TW_LABEL_API || (['localhost', '127.0.0.1'].includes(location.hostname) ? TW_LABEL_DEV_API : '');
+}
+
+function twLicenseCode(license) {
+    const m = /^(.+?)字第(\d{6}|R\d{5})號$/.exec(String(license || '').trim());
+    return m && Object.hasOwn(TW_LICENSE_CODES, m[1]) ? TW_LICENSE_CODES[m[1]] + m[2] : '';
+}
+
+function buildTwLabelSection(drug) {
+    const code = twLicenseCode(drug.licenseNumber);
+    if (!twLabelApi() || drug.isRawMaterial || !code) return '';
+    return `
+        <details class="us-label tw-label" data-tw-code="${code}" data-tw-license="${escapeHtml(drug.licenseNumber.trim())}" data-tw-url="${escapeHtml(safeUrl(drug.fdaPackageUrl))}">
+            <summary class="us-label-summary tw-label-summary">📄 台灣仿單重點（用法用量、懷孕、哺乳）</summary>
+            <div class="us-label-body tw-label-body" aria-live="polite"></div>
+        </details>`;
+}
+
+// 節點＝字串 | [標籤, 子節點] | [標籤, 子節點, {屬性}]，由 Worker 產生。
+// 鍵＝標籤，值＝允許的父層（null 表示不限）；不在表內、父層不符或屬性不合即拋錯，整區不顯示
+const TW_NODE_PARENTS = {
+    p: null, strong: null, em: null, u: null, s: null, sup: null, sub: null, ul: null, ol: null, table: null,
+    h: ['#'], n: ['#'], li: ['ul', 'ol'], thead: ['table'], tbody: ['table'],
+    tr: ['table', 'thead', 'tbody'], td: ['tr'], th: ['tr'],
+};
+const TW_STRUCT_TAGS = new Set(['table', 'thead', 'tbody', 'tr', 'ul', 'ol']);
+
+function twAppend(parentEl, nodes, parentTag) {
+    if (!Array.isArray(nodes)) throw new Error('仿單內容格式不符');
+    for (const node of nodes) {
+        if (typeof node === 'string') {
+            if (TW_STRUCT_TAGS.has(parentTag)) {
+                if (node.trim()) throw new Error('仿單表格內容格式不符');
+                continue;
+            }
+            parentEl.appendChild(document.createTextNode(node));
+            continue;
+        }
+        if (!Array.isArray(node) || node.length < 2 || node.length > 3 || typeof node[0] !== 'string'
+            || !Object.hasOwn(TW_NODE_PARENTS, node[0])) throw new Error('仿單內容格式不符');
+        const [tag, children, attrs = {}] = node;
+        const parents = TW_NODE_PARENTS[tag];
+        if (parents ? !parents.includes(parentTag) : TW_STRUCT_TAGS.has(parentTag)) {
+            throw new Error('仿單內容格式不符');
+        }
+        if (tag === 'n') {
+            parentEl.appendChild(twMessage('仿單此小節未填載。'));
+            continue;
+        }
+        const el = document.createElement(tag === 'h' ? 'div' : tag);
+        if (tag === 'h') el.className = 'tw-label-subhead';
+        for (const [k, v] of Object.entries(attrs)) {
+            const int = Number.isInteger(v) && v >= 0;
+            if (k === 'cs' && int && v <= 60 && (tag === 'td' || tag === 'th')) el.colSpan = v;
+            else if (k === 'rs' && int && v <= 60 && (tag === 'td' || tag === 'th')) el.rowSpan = v;
+            else if (k === 'start' && int && tag === 'ol') el.start = v;
+            else if (k === 'type' && /^[aAiI]$/.test(v) && tag === 'ol') el.type = v;
+            else throw new Error('仿單內容格式不符');
+        }
+        twAppend(el, children, tag);
+        if (tag === 'table') {
+            // 寬表格在自己的框內橫向捲動；tabindex 讓鍵盤也能捲
+            const wrap = document.createElement('div');
+            wrap.className = 'tw-label-table';
+            wrap.tabIndex = 0;
+            wrap.setAttribute('role', 'region');
+            wrap.setAttribute('aria-label', '仿單表格');
+            wrap.appendChild(el);
+            parentEl.appendChild(wrap);
+        } else {
+            parentEl.appendChild(el);
+        }
+    }
+}
+
+function twMessage(text, url) {
+    const p = document.createElement('p');
+    p.className = 'us-label-msg';
+    p.textContent = text;
+    const link = url === undefined ? null : twOfficialLink(url);
+    if (link) p.append(' ', link);
+    return p;
+}
+
+function twOfficialLink(url) {
+    const href = safeUrl(url);
+    if (!href) return null;
+    const a = document.createElement('a');
+    a.href = href;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    a.className = 'inline-link';
+    a.textContent = '開啟官方電子仿單 ↗';
+    return a;
+}
+
+const TW_SECTIONS = [['usage', '📝 用法及用量'], ['preg', '🤰 懷孕'], ['lact', '🍼 哺乳']];
+const TW_SECTION_MSG = {
+    format: '此仿單格式不同，本站無法正確擷取這一節，請看官方仿單。',
+    image: '這一節含圖片（可能是劑量表），為避免內容不完整，請看官方仿單。',
+    long: '這一節內容過長，為避免只看到部分內容，請看官方仿單。',
+};
+
+function twText(nodes) {
+    const box = document.createElement('div');
+    box.className = 'tw-label-text';
+    twAppend(box, nodes, '#');
+    if (!box.textContent.trim()) throw new Error('仿單內容為空');
+    return box;
+}
+
+function twSection(key, title, sec, url) {
+    const wrap = document.createElement('section');
+    wrap.className = 'us-label-section';
+    wrap.dataset.twSection = key;
+    const head = document.createElement('div');
+    head.className = 'us-label-heading';
+    head.textContent = title;
+    wrap.appendChild(head);
+    if (sec.st === 'ok') {
+        wrap.appendChild(twText(sec.b));
+    } else if (sec.st === 'empty') {
+        wrap.appendChild(twMessage(key === 'usage'
+            ? '仿單此節未填載，請看官方仿單。' : '仿單此節未填載，不代表可安全使用；相關內容可能寫在其他章節。', url));
+        if (sec.parent !== undefined) {
+            const sub = document.createElement('div');
+            sub.className = 'us-label-secname';
+            sub.textContent = '同仿單上層「第 6 節」的文字：';
+            wrap.append(sub, twText(sec.parent));
+        }
+    } else if (Object.hasOwn(TW_SECTION_MSG, sec.st)) {
+        wrap.appendChild(twMessage(TW_SECTION_MSG[sec.st], url));
+    } else {
+        throw new Error('未知的章節狀態');
+    }
+    return wrap;
+}
+
+function fmtTwTime(iso) {
+    const t = Date.parse(iso);
+    if (Number.isNaN(t)) throw new Error('查詢時間格式不符');
+    return new Date(t + 8 * 3600000).toISOString().slice(0, 16).replace('T', ' ');
+}
+
+// 任何一處不符契約就拋錯：由呼叫端顯示「暫時無法取得」，不顯示半套內容
+function renderTwLabel(data, license, url) {
+    const frag = document.createDocumentFragment();
+    if (!isPlainObject(data) || data.v !== 1 || !(data.ttl > 0)) throw new Error('仿單回應格式不符');
+    const time = fmtTwTime(data.fetchedAt);
+    if (data.status === 'none') {
+        frag.append(twMessage('查無此許可證的電子仿單資料，不代表沒有仿單；請看官方網站或 PDF 仿單。', url));
+        return frag;
+    }
+    if (data.status !== 'ok' || !isPlainObject(data.sections)) throw new Error('仿單回應格式不符');
+    if (data.license !== license) throw new Error('回傳的許可證字號與本品項不符');
+    if (!ISO_DATE_RE.test(data.vdate)) throw new Error('仿單版本日期格式不符');
+
+    const secs = TW_SECTIONS.map(([k]) => data.sections[k]);
+    if (!secs.every(isPlainObject)) throw new Error('仿單回應缺少章節');
+    if (secs.every(s => s.st === 'format')) {
+        frag.appendChild(twMessage('此仿單格式不同（多為指示藥、成藥），本站未擷取內容，請看官方仿單。', url));
+        return frag;
+    }
+
+    const source = document.createElement('p');
+    source.className = 'us-label-disclaimer';
+    source.textContent = `食藥署電子仿單原文節錄。仿單版本日期 ${data.vdate}；查詢時間 ${time}（台灣時間）。` +
+        '僅列三節，警語、禁忌與交互作用請看完整仿單。';
+    const link = twOfficialLink(url);
+    if (link) source.append(' ', link);
+    frag.appendChild(source);
+    // 用法用量常有好幾個螢幕長，提供直接跳到懷孕、哺乳的按鈕
+    const nav = document.createElement('div');
+    nav.className = 'tw-label-nav';
+    for (const [k, title] of TW_SECTIONS) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'link-btn link-btn-outline tw-label-jump';
+        btn.dataset.twJump = k;
+        btn.textContent = title;
+        nav.appendChild(btn);
+    }
+    frag.appendChild(nav);
+    TW_SECTIONS.forEach(([k, title], i) => frag.appendChild(twSection(k, title, secs[i], url)));
+    return frag;
+}
+
+async function fetchTwLabel(code) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), TW_LABEL_TIMEOUT_MS);
+    try {
+        const r = await fetch(`${twLabelApi()}/label?license=${encodeURIComponent(code)}`,
+            { signal: ctrl.signal, cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' });
+        if (r.status === 429) throw Object.assign(new Error('HTTP 429'), { busy: true });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return await r.json();
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+function twRetryView(text, url) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'link-btn link-btn-outline tw-label-retry';
+    btn.textContent = '重新查詢';
+    return [twMessage(text, url), btn];
+}
+
+async function loadTwLabelInto(details) {
+    if (!details || details.dataset.twReady === '1' || details.dataset.twLoading === '1') return;
+    const { twCode, twLicense, twUrl } = details.dataset;
+    const body = details.querySelector('.tw-label-body');
+    details.dataset.twLoading = '1';
+    body.replaceChildren(twMessage('正在查詢食藥署電子仿單，約需數秒…'));
+    try {
+        const data = await fetchTwLabel(twCode);
+        body.replaceChildren(renderTwLabel(data, twLicense, twUrl));
+        details.dataset.twReady = '1';
+        // 頁面可能整天開著：滿 24 小時即撤下，不讓舊內容留在畫面上
+        setTimeout(() => {
+            delete details.dataset.twReady;
+            body.replaceChildren(...twRetryView('內容已逾時效，請重新查詢。', twUrl));
+        }, Math.min(data.ttl, 86400) * 1000);
+    } catch (err) {
+        console.error('台灣仿單載入失敗:', err);
+        body.replaceChildren(...twRetryView(err && err.busy
+            ? '查詢次數過多，請一分鐘後再試，或直接看官方仿單。' : '暫時無法取得電子仿單內容，請重新查詢，或直接看官方仿單。', twUrl));
+    } finally {
+        delete details.dataset.twLoading;
+    }
 }
 
 // ── 美國處方藥仿單參考（openFDA；docs/plan-us-label.md）────────────────

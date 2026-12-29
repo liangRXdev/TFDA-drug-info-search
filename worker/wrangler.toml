@@ -1,0 +1,10 @@
+# 台灣仿單重點代查（docs/plan-tw-label.md）。食藥署回覆授權前不部署。
+name = "tfda-label"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[[ratelimits]]
+name = "RATE_LIMITER"
+namespace_id = "2901"
+simple = { limit = 30, period = 60 }

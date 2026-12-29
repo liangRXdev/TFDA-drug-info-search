@@ -532,6 +532,19 @@ footer a { color:var(--primary-blue); text-decoration:none; }
 }
 .us-label-link { margin-left:.25rem; }
 
+/* 台灣仿單重點：版型沿用 .us-label；本國資料用藍色左框與外國參考資料區隔 */
+.tw-label { border-left:4px solid var(--primary-blue); }
+.tw-label-text { font-size:.95rem; overflow-wrap:anywhere; }
+.tw-label-text p, .tw-label-text ul, .tw-label-text ol { margin:.35rem 0; white-space:pre-line; }
+.tw-label-text ul, .tw-label-text ol { padding-left:1.5rem; }
+.tw-label-subhead { font-weight:600; margin-top:.7rem; }
+.tw-label-table { overflow-x:auto; margin:.5rem 0; background:var(--bg-white); border:1px solid var(--gray-border); border-radius:6px; }
+.tw-label-table:focus-visible { outline:2px solid var(--primary-blue); outline-offset:2px; }
+.tw-label-table table { border-collapse:collapse; min-width:100%; font-size:.875rem; }
+.tw-label-table th, .tw-label-table td { border:1px solid var(--gray-border); padding:.35rem .5rem; vertical-align:top; text-align:left; min-width:5rem; overflow-wrap:normal; }
+.tw-label-retry { margin-top:.5rem; }
+.tw-label-nav { display:flex; flex-wrap:wrap; gap:.4rem; }
+
 /* 院內清單：沿用既有 token。徽章用 teal（與健保 green、原料藥 gray 區隔）；
    名稱比對的候選用虛線框＋文字「未驗證」，不只靠顏色區分 */
 .formulary-only {
