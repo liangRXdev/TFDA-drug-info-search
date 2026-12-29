@@ -970,6 +970,14 @@ function toggleChapter(btn) {
     if (!expanded) btn.closest('.chapter-details').scrollIntoView({ block: 'nearest' });
 }
 
+// ── 回到頁首 ──────────────────────────────────────────────────
+const BACK_TO_TOP_AFTER = 600;   // px，約一個螢幕
+const backToTop = document.getElementById('backToTop');
+const updateBackToTop = () => { backToTop.hidden = window.scrollY < BACK_TO_TOP_AFTER; };
+window.addEventListener('scroll', updateBackToTop, { passive: true });
+backToTop.addEventListener('click', () => window.scrollTo(0, 0));
+updateBackToTop();   // 重新整理後瀏覽器可能還原到原捲動位置
+
 function toggleCard(headerEl) {
     headerEl.closest('.drug-card').classList.toggle('expanded');
 }
