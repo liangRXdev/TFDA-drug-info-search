@@ -36,6 +36,8 @@ Designed around the lookup pain points of clinical staff and the public, the fro
 * 📱 **Responsive card design:** Built mobile-first, turning sprawling package-insert data into structured "drug cards". Indications, ingredients and dosage are clear to read on a phone or a nursing-station desktop.
 * 🔗 **Cross-dataset integration:** The UI automatically links data siloed across agencies — drug licenses, original package insert links (PDF) and NHI reimbursement rules — greatly reducing lookup effort for clinical pharmacists and physicians.
 * 📑 **Reimbursement rule text with version label:** For items with special NHI reimbursement rules, the card expands the full chapter text (extracted from the NHI "complete reimbursement rules" PDF) and labels the version it came from (e.g. "115.10.22"). If the PDF is more than 45 days old or its version is unknown, the label turns into a warning telling the reader to rely on the chapter PDF. Below it, the **rule version date, data build date, and clause effective dates** are listed separately with a link to the official source; chapters containing revisions not yet in effect show an extra warning.
+  * **No chapter listed** is stated neutrally ("未列給付規定章節"), never as "no restrictions": the general NHI reimbursement rules still apply, and the card links to the official rules page.
+  * **Chapter text not found:** each missing chapter number is listed with a warning and a link to the original (that chapter's PDF if available, otherwise the official rules page). If only the parent chapter is found, its text is shown and labelled as such.
 * 🏥 **Hospital formulary badge and "in-house only":** Upload your hospital drug list (`.xlsx` first worksheet or `.csv`, UTF-8/Big5). Cards then show "院內品項 (in-house code XXX)", and an "限院內" (in-house only) checkbox narrows results.
   * A badge needs an **exact match** on the **NHI code** (primary) or **license number** (secondary). A name-only match is labelled "possibly in-house (name match, unverified)" and is not counted as in-house. In-house items with conflicting or unmatched codes are listed below the results.
   * When "in-house only" yields nothing, the page says this does **not** mean the hospital lacks the drug. Lists imported more than 90 days ago get a warning (warning only; nothing is disabled).
@@ -72,7 +74,7 @@ Data updates follow this automated flow:
 1. **Trigger:** GitHub Actions runs every Monday at 10:37 UTC (18:37 Taiwan), with a Tuesday 11:37 UTC (19:37 Taiwan) fallback; GitHub may start scheduled runs hours late. It can also be started manually via `workflow_dispatch`, and runs on pushes to main that change the ETL scripts or `nhi_payment_rules.pdf`.
 2. **Setup:** Installs the required Python modules from `requirements.txt`.
 3. **Fetch:** `build_data.py` sends HTTP GET requests to the TFDA server and downloads the large raw JSON datasets, plus the NHI drug-item CSV; full reimbursement chapter text is parsed (with `pdftotext`) from `nhi_payment_rules.pdf`, which `update_nhi_rules.py` refreshes before the build.
-4. **Cleanse:** Removes fields the frontend doesn't need to minimize size, and builds an integrated structure keyed on the license number.
+4. **Cleanse:** Removes fields the frontend doesn't need to minimize size, and builds an integrated structure keyed on the license number. Every chapter number in the source must resolve to its own text, its parent chapter, or an explicit "missing" mark; any inconsistency aborts the build.
 5. **Build:** Writes the slimmed `drugs_data.json`, overwriting the old file.
 6. **US label:** `build_us_label.py` downloads the openFDA bulk export and writes `us_label_data.json`. The step uses `continue-on-error`; on failure, the previous file is restored before committing, so the main data is unaffected.
 7. **Deploy:** When the content of either data file changes, the files are committed and pushed to the main branch, triggering a GitHub Pages update. Timestamp-only changes are not committed.
@@ -117,7 +119,7 @@ Then open `http://localhost:8000` in a browser to preview the UI and test search
 Frontend tests load `index.html` and `app.js` in jsdom (requires Node and `npm ci`):
 
 ```bash
-npm test   # xss.spec.mjs (XSS regression), us_label.spec.mjs (US label section, SW validation), atc.spec.mjs (ATC search), sw.spec.mjs (offline behavior), rules_version.spec.mjs (rules version label)
+npm test   # runs every tests/*.spec.mjs listed in package.json (search, reimbursement rules, US label, formulary, sharing, offline behavior, XSS regression)
 ```
 
 ## Pitfalls and Maintenance Notes
