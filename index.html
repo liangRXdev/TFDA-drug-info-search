@@ -532,6 +532,17 @@ footer a { color:var(--primary-blue); text-decoration:none; }
 }
 .us-label-link { margin-left:.25rem; }
 
+/* 回到頁首：捲過約一個螢幕才出現 */
+.back-to-top {
+    position:fixed; z-index:40; right:calc(1rem + env(safe-area-inset-right)); bottom:calc(1rem + env(safe-area-inset-bottom));
+    min-height:44px; padding:.5rem .9rem; font:inherit; font-size:.875rem; font-weight:600; cursor:pointer;
+    color:#fff; background:var(--primary-blue); border:1px solid var(--bg-white); border-radius:22px; box-shadow:var(--shadow-md);
+}
+.back-to-top[hidden] { display:none; }
+.back-to-top:hover { background:var(--dark-blue); }
+.back-to-top:focus-visible { outline:2px solid var(--primary-blue); outline-offset:3px; }
+@media print { .back-to-top { display:none; } }
+
 /* 台灣仿單重點：版型沿用 .us-label；本國資料用藍色左框與外國參考資料區隔 */
 .tw-label { border-left:4px solid var(--primary-blue); }
 .tw-label-text { font-size:.95rem; overflow-wrap:anywhere; }
@@ -767,6 +778,8 @@ footer a { color:var(--primary-blue); text-decoration:none; }
     </p>
     <p style="margin-top:.4rem;">本系統僅供臨床參考，實際用藥請以仿單與醫師處方為準</p>
 </footer>
+
+<button type="button" class="back-to-top" id="backToTop" hidden>↑ 回到頁首</button>
 
 <script src="./formulary.js"></script>
 <script src="./app.js"></script>
